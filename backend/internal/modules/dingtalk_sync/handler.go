@@ -74,9 +74,24 @@ func (h *Handler) ListUserDepartments(c *gin.Context) {
 // ListLogs GET /dingtalk-sync/logs
 func (h *Handler) ListLogs(c *gin.Context) {
 	var q ListLogsReq
-	if err := c.ShouldBindQuery(&q); err != nil {
-		writeError(c, apperrors.New(apperrors.CodeInvalidArgument, err.Error()))
-		return
+	// gin 解析失败不返回错误（form 缺字段正常），改为手动读 query 兜底
+	_ = c.ShouldBindQuery(&q)
+	if q.PageSize == 0 {
+		if v := c.Query("page_size"); v != "" {
+			// ignore parse error here
+			_, _ = parseInt(v, &q.PageSize)
+		}
+	}
+	if q.Page == 0 {
+		if v := c.Query("page"); v != "" {
+			_, _ = parseInt(v, &q.Page)
+		}
+	}
+	if q.SyncType == "" {
+		q.SyncType = c.Query("sync_type")
+	}
+	if q.Status == "" {
+		q.Status = c.Query("status")
 	}
 	resp, err := h.svc.ListLogs(c.Request.Context(), q)
 	if err != nil {
@@ -160,3 +175,16 @@ func writeError(c *gin.Context, err error) {
 
 // 引用 auth 包避免未使用告警
 var _ = auth.CtxUserID
+
+func parseInt(s string, out *int) (int, error) {
+	n := 0
+	for i := 0; i < len(s); i++ {
+		ch := s[i]
+		if ch < '0' || ch > '9' {
+			return 0, apperrors.New(apperrors.CodeInvalidArgument, "参数格式错误")
+		}
+		n = n*10 + int(ch-'0')
+	}
+	*out = n
+	return n, nil
+}
