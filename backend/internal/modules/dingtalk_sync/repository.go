@@ -224,28 +224,12 @@ func (r *Repository) UpsertUserByDingInfo(ctx context.Context, dingID, mobile, r
 	if mobile == "" {
 		return 0, false, errors.New("mobile required")
 	}
-	// 优先按手机号
-	var id int64
-	var created bool
-	err := r.db.QueryRowxContext(ctx,
-		`WITH existing AS (
-		    SELECT id FROM users WHERE phone = $1 AND deleted_at IS NULL LIMIT 1
-		 )
-		 INSERT INTO users (username, password_hash, phone, real_name, avatar, ding_id, role, status, last_sync_time, created_at, updated_at)
-		 SELECT $1, NULLIF($2,''), $1, NULLIF($3,''), NULLIF($4,''), NULLIF($5,''), 'user', 1, NOW(), NOW(), NOW()
-		  WHERE NOT EXISTS (SELECT 1 FROM existing)
-		 RETURNING id`,
-		mobile, passwordHash, realName, avatar, dingID,
-	).Scan(&id)
+	// 已存在：按手机号
+	var existingID int64
+	err := r.db.GetContext(ctx, &existingID,
+		`SELECT id FROM users WHERE phone = $1 AND deleted_at IS NULL LIMIT 1`, mobile)
 	if err == nil {
-		created = true
-	} else if errors.Is(err, sql.ErrNoRows) {
-		// 命中已存在用户，更新钉钉信息
-		if err := r.db.GetContext(ctx, &id,
-			`SELECT id FROM users WHERE phone = $1 AND deleted_at IS NULL LIMIT 1`, mobile); err != nil {
-			return 0, false, err
-		}
-		created = false
+		// 命中，更新
 		if _, err := r.db.ExecContext(ctx,
 			`UPDATE users
 			    SET ding_id = NULLIF($2,''),
@@ -254,16 +238,28 @@ func (r *Repository) UpsertUserByDingInfo(ctx context.Context, dingID, mobile, r
 			        last_sync_time = NOW(),
 			        updated_at = NOW()
 			  WHERE id = $1 AND deleted_at IS NULL`,
-			id, dingID, avatar, realName); err != nil {
+			existingID, dingID, avatar, realName); err != nil {
 			return 0, false, err
 		}
-	} else {
+		return existingID, false, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return 0, false, err
+	}
+	// 未命中，创建
+	var newID int64
+	if err := r.db.QueryRowxContext(ctx,
+		`INSERT INTO users (username, password_hash, phone, real_name, avatar, ding_id, role, status, last_sync_time, created_at, updated_at)
+		 VALUES ($1, NULLIF($2,''), $1, NULLIF($3,''), NULLIF($4,''), NULLIF($5,''), 'user', 1, NOW(), NOW(), NOW())
+		 RETURNING id`,
+		mobile, passwordHash, realName, avatar, dingID,
+	).Scan(&newID); err != nil {
 		if isUniqueViolation(err) {
 			return 0, false, apperrors.New(apperrors.CodeConflict, "用户名或手机号已存在")
 		}
 		return 0, false, err
 	}
-	return id, created, nil
+	return newID, true, nil
 }
 
 // DeactivateUsersNotIn 软停用本批次未出现的活跃用户（跳过 guest 角色），并吊销 token_version。
