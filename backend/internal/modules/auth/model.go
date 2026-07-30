@@ -33,6 +33,12 @@ var ErrDingTalkNotConfigured = errors.New("dingtalk not configured")
 // ErrDingTalkUserNotFound 钉钉未找到对应用户。
 var ErrDingTalkUserNotFound = errors.New("dingtalk user not found")
 
+// ErrDingTalkDeptNotFound 钉钉未找到对应部门。
+var ErrDingTalkDeptNotFound = errors.New("dingtalk department not found")
+
+// ErrDingTalkRateLimited 钉钉接口限流。
+var ErrDingTalkRateLimited = errors.New("dingtalk rate limited")
+
 // randomHex 生成 n 字节的十六进制随机串。
 func randomHex(n int) string {
 	b := make([]byte, n)

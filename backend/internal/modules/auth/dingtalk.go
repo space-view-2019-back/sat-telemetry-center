@@ -3,11 +3,13 @@ package auth
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -25,6 +27,10 @@ type DingTalkClient struct {
 	CorpID    string // 企业 corpId
 	Redirect  string // 扫码回调地址
 	HTTP      *http.Client
+
+	mu           sync.Mutex
+	cachedToken  string
+	cachedExpire time.Time
 }
 
 // NewDingTalkClient 创建客户端。
@@ -34,7 +40,7 @@ func NewDingTalkClient(appKey, appSecret, corpID, redirect string) *DingTalkClie
 		AppSecret: appSecret,
 		CorpID:    corpID,
 		Redirect:  redirect,
-		HTTP:      &http.Client{Timeout: 10 * time.Second},
+		HTTP:      &http.Client{Timeout: 30 * time.Second},
 	}
 }
 
@@ -49,11 +55,11 @@ type AccessTokenResp struct {
 
 // UserInfoResp 通过 sns/getuserinfo_bycode 拿到的用户信息。
 type UserInfoResp struct {
-	ErrCode  int    `json:"errcode"`
-	ErrMsg   string `json:"errmsg"`
-	Nick     string `json:"nick"`
-	UnionID  string `json:"unionid"`
-	OpenID   string `json:"openid"`
+	ErrCode int    `json:"errcode"`
+	ErrMsg  string `json:"errmsg"`
+	Nick    string `json:"nick"`
+	UnionID string `json:"unionid"`
+	OpenID  string `json:"openid"`
 }
 
 // UserByMobileResp 通过 topapi/v2/user/getbymobile 查到的用户。
@@ -85,6 +91,63 @@ type UserMobileInfo struct {
 	Name    string
 	Avatar  string
 	Mobile  string
+}
+
+// DingDept 钉钉部门精简信息。
+type DingDept struct {
+	ID       int64
+	ParentID int64
+	Name     string
+	Order    int
+}
+
+// DingUser 钉钉用户（用于组织架构同步）。
+type DingUser struct {
+	UserID  string
+	Name    string
+	Mobile  string
+	Avatar  string
+	DeptIDs []int64
+}
+
+// DepartmentListResp 部门列表响应。
+type DepartmentListResp struct {
+	ErrCode int    `json:"errcode"`
+	ErrMsg  string `json:"errmsg"`
+	Result  []struct {
+		DeptID   int64  `json:"dept_id"`
+		Name     string `json:"name"`
+		ParentID int64  `json:"parentid"`
+		Order    int    `json:"order"`
+	} `json:"result"`
+}
+
+// UserListResp 部门用户列表响应。
+type UserListResp struct {
+	ErrCode  int    `json:"errcode"`
+	ErrMsg   string `json:"errmsg"`
+	HasMore  bool   `json:"has_more"`
+	NextPage int    `json:"next_page"`
+	Result   []struct {
+		UserID string `json:"userid"`
+		Name   string `json:"name"`
+		Mobile string `json:"mobile"`
+		Avatar string `json:"avatar"`
+		DeptIDList []int64 `json:"dept_id_list"`
+	} `json:"result"`
+}
+
+// UserDetailResp 钉钉用户详情响应。
+type UserDetailResp struct {
+	ErrCode int    `json:"errcode"`
+	ErrMsg  string `json:"errmsg"`
+	Result  struct {
+		UserID string `json:"userid"`
+		Name   string `json:"name"`
+		Mobile string `json:"mobile"`
+		Avatar string `json:"avatar"`
+		DeptIDList []int64 `json:"dept_id_list"`
+	} `json:"result"`
 }
 
 // BuildAuthorizeURL 生成扫码登录授权页 URL（前端跳转用）。
@@ -150,7 +213,7 @@ func (c *DingTalkClient) GetByPhone(ctx context.Context, mobile string) (*UserMo
 	if c.AppKey == "" || c.AppSecret == "" {
 		return nil, ErrDingTalkNotConfigured
 	}
-	token, err := c.fetchAccessToken(ctx)
+	token, err := c.getAccessToken(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -202,37 +265,258 @@ func (c *DingTalkClient) GetByPhone(ctx context.Context, mobile string) (*UserMo
 	}, nil
 }
 
-// fetchAccessToken 获取企业内部应用的 access_token。
-//
-// 直接复用 c.HTTP，但需要再为内部接口加 token；简化起见，每次调用 getbymobile
-// 都会拉取一次 access_token，并由调用方决定是否加缓存。
-func (c *DingTalkClient) fetchAccessToken(ctx context.Context) (string, error) {
+// ListAllDepartments 递归拉取企业全部部门，根 ID 默认 1。
+func (c *DingTalkClient) ListAllDepartments(ctx context.Context) ([]DingDept, error) {
+	if c.AppKey == "" || c.AppSecret == "" {
+		return nil, ErrDingTalkNotConfigured
+	}
+	visited := map[int64]bool{}
+	queue := []int64{1}
+	out := []DingDept{}
+	for len(queue) > 0 {
+		pid := queue[0]
+		queue = queue[1:]
+		if visited[pid] {
+			continue
+		}
+		visited[pid] = true
+		subs, err := c.listSubDepartments(ctx, pid)
+		if err != nil {
+			return nil, err
+		}
+		for _, d := range subs {
+			out = append(out, d)
+			if !visited[d.ID] {
+				queue = append(queue, d.ID)
+			}
+		}
+	}
+	return out, nil
+}
+
+func (c *DingTalkClient) listSubDepartments(ctx context.Context, parentID int64) ([]DingDept, error) {
+	token, err := c.getAccessToken(ctx)
+	if err != nil {
+		return nil, err
+	}
+	body := map[string]any{
+		"lang":  "zh_CN",
+		"id":    parentID,
+		"fetch_child": false,
+	}
+	buf, _ := json.Marshal(body)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
+		"https://oapi.dingtalk.com/topapi/v2/department/listsub?access_token="+url.QueryEscape(token),
+		strings.NewReader(string(buf)))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := c.HTTP.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("dingtalk listsub: %w", err)
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	var out DepartmentListResp
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, fmt.Errorf("decode listsub: %w (raw=%s)", err, string(raw))
+	}
+	if out.ErrCode == 60011 {
+		return nil, ErrDingTalkDeptNotFound
+	}
+	if out.ErrCode == 88 || out.ErrCode == 90018 {
+		return nil, ErrDingTalkRateLimited
+	}
+	if out.ErrCode != 0 {
+		return nil, fmt.Errorf("dingtalk listsub error %d: %s", out.ErrCode, out.ErrMsg)
+	}
+	res := make([]DingDept, 0, len(out.Result))
+	for _, d := range out.Result {
+		res = append(res, DingDept{
+			ID:       d.DeptID,
+			ParentID: d.ParentID,
+			Name:     d.Name,
+			Order:    d.Order,
+		})
+	}
+	return res, nil
+}
+
+// ListDeptUsers 拉取某部门下的用户列表，分页。size 上限 100。
+func (c *DingTalkClient) ListDeptUsers(ctx context.Context, dingDeptID int64, page, size int) ([]DingUser, int, bool, error) {
+	if c.AppKey == "" || c.AppSecret == "" {
+		return nil, 0, false, ErrDingTalkNotConfigured
+	}
+	if page <= 0 {
+		page = 1
+	}
+	if size <= 0 || size > 100 {
+		size = 100
+	}
+	token, err := c.getAccessToken(ctx)
+	if err != nil {
+		return nil, 0, false, err
+	}
+	body := map[string]any{
+		"dept_id": dingDeptID,
+		"cursor":  page,
+		"size":    size,
+		"contain_access_limit": false,
+		"language": "zh_CN",
+	}
+	buf, _ := json.Marshal(body)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
+		"https://oapi.dingtalk.com/topapi/v2/user/listbypage?access_token="+url.QueryEscape(token),
+		strings.NewReader(string(buf)))
+	if err != nil {
+		return nil, 0, false, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := c.HTTP.Do(req)
+	if err != nil {
+		return nil, 0, false, fmt.Errorf("dingtalk listbypage: %w", err)
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	var out UserListResp
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, 0, false, fmt.Errorf("decode listbypage: %w (raw=%s)", err, string(raw))
+	}
+	if out.ErrCode == 88 || out.ErrCode == 90018 {
+		return nil, 0, false, ErrDingTalkRateLimited
+	}
+	if out.ErrCode != 0 {
+		return nil, 0, false, fmt.Errorf("dingtalk listbypage error %d: %s", out.ErrCode, out.ErrMsg)
+	}
+	users := make([]DingUser, 0, len(out.Result))
+	for _, u := range out.Result {
+		users = append(users, DingUser{
+			UserID:  u.UserID,
+			Name:    u.Name,
+			Mobile:  u.Mobile,
+			Avatar:  u.Avatar,
+			DeptIDs: u.DeptIDList,
+		})
+	}
+	return users, out.NextPage, out.HasMore, nil
+}
+
+// GetUserDetail 通过 userid 获取钉钉用户详情（含手机号）。
+func (c *DingTalkClient) GetUserDetail(ctx context.Context, dingUserID string) (*DingUser, error) {
+	if c.AppKey == "" || c.AppSecret == "" {
+		return nil, ErrDingTalkNotConfigured
+	}
+	if dingUserID == "" {
+		return nil, ErrDingTalkUserNotFound
+	}
+	token, err := c.getAccessToken(ctx)
+	if err != nil {
+		return nil, err
+	}
+	body := map[string]any{
+		"userid":  dingUserID,
+		"language": "zh_CN",
+	}
+	buf, _ := json.Marshal(body)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
+		"https://oapi.dingtalk.com/topapi/v2/user/get?access_token="+url.QueryEscape(token),
+		strings.NewReader(string(buf)))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := c.HTTP.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("dingtalk user/get: %w", err)
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	var out UserDetailResp
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, fmt.Errorf("decode user/get: %w (raw=%s)", err, string(raw))
+	}
+	if out.ErrCode == 33012 || out.ErrCode == 60111 {
+		return nil, ErrDingTalkUserNotFound
+	}
+	if out.ErrCode == 88 || out.ErrCode == 90018 {
+		return nil, ErrDingTalkRateLimited
+	}
+	if out.ErrCode != 0 {
+		return nil, fmt.Errorf("dingtalk user/get error %d: %s", out.ErrCode, out.ErrMsg)
+	}
+	if out.Result.UserID == "" {
+		return nil, ErrDingTalkUserNotFound
+	}
+	return &DingUser{
+		UserID:  out.Result.UserID,
+		Name:    out.Result.Name,
+		Mobile:  out.Result.Mobile,
+		Avatar:  out.Result.Avatar,
+		DeptIDs: out.Result.DeptIDList,
+	}, nil
+}
+
+// fetchAccessToken 拉取 access_token（无缓存）。
+func (c *DingTalkClient) fetchAccessToken(ctx context.Context) (string, int, error) {
 	q := url.Values{}
 	q.Set("appkey", c.AppKey)
 	q.Set("appsecret", c.AppSecret)
 	endpoint := "https://oapi.dingtalk.com/gettoken?" + q.Encode()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
-		return "", err
+		return "", 0, err
 	}
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("dingtalk request: %w", err)
+		return "", 0, fmt.Errorf("dingtalk request: %w", err)
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return "", err
+		return "", 0, err
 	}
 	var out AccessTokenInternalResp
 	if err := json.Unmarshal(raw, &out); err != nil {
-		return "", fmt.Errorf("decode dingtalk response: %w (raw=%s)", err, string(raw))
+		return "", 0, fmt.Errorf("decode dingtalk response: %w (raw=%s)", err, string(raw))
 	}
 	if out.ErrCode != 0 {
-		return "", fmt.Errorf("dingtalk token error %d: %s", out.ErrCode, out.ErrMsg)
+		return "", 0, fmt.Errorf("dingtalk token error %d: %s", out.ErrCode, out.ErrMsg)
 	}
 	if out.AccessToken == "" {
-		return "", fmt.Errorf("empty access_token: %s", string(raw))
+		return "", 0, fmt.Errorf("empty access_token: %s", string(raw))
 	}
-	return out.AccessToken, nil
+	return out.AccessToken, out.ExpiresIn, nil
+}
+
+// getAccessToken 获取带内存缓存的 access_token，距过期不足 60 秒时主动刷新。
+func (c *DingTalkClient) getAccessToken(ctx context.Context) (string, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.cachedToken != "" && time.Until(c.cachedExpire) > 60*time.Second {
+		return c.cachedToken, nil
+	}
+	token, expires, err := c.fetchAccessToken(ctx)
+	if err != nil {
+		return "", err
+	}
+	if expires <= 0 {
+		expires = 7200
+	}
+	c.cachedToken = token
+	c.cachedExpire = time.Now().Add(time.Duration(expires) * time.Second)
+	return token, nil
+}
+
+// ResetAccessTokenCache 强制失效 token 缓存（用于测试或主动刷新）。
+func (c *DingTalkClient) ResetAccessTokenCache() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.cachedToken = ""
+	c.cachedExpire = time.Time{}
+}
+
+// IsNotFound 判断是否为「资源不存在」类错误。
+func IsNotFound(err error) bool {
+	return errors.Is(err, ErrDingTalkUserNotFound) || errors.Is(err, ErrDingTalkDeptNotFound)
 }
