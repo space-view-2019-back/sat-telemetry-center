@@ -14,6 +14,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"sat-telemetry-eval/backend/internal/modules/auth"
+	"sat-telemetry-eval/backend/internal/modules/dingtalk_sync"
 	"sat-telemetry-eval/backend/internal/modules/ruleengine"
 	"sat-telemetry-eval/backend/internal/modules/ruleengine/executor"
 	"sat-telemetry-eval/backend/internal/modules/ruleengine/snapshot"
@@ -92,6 +93,18 @@ func Run() error {
 	userSvc := user.NewService(userRepo, authRepo, dingClient, blocklist, ds.PG())
 	userHandler := user.NewHandler(userSvc)
 
+	// ============ 钉钉同步：部门 / 日志 / 调度 ============
+	syncRepo := dingtalk_sync.NewRepository(ds.PG())
+	var syncSvc *dingtalk_sync.Service
+	var syncHandler *dingtalk_sync.Handler
+	var syncScheduler *dingtalk_sync.Scheduler
+	if dingClient != nil {
+		syncSvc = dingtalk_sync.NewService(syncRepo, dingClient, nil, loggr)
+		syncHandler = dingtalk_sync.NewHandler(syncSvc)
+		syncScheduler = dingtalk_sync.NewScheduler(syncSvc)
+		syncScheduler.Start()
+	}
+
 	// ============ HTTP ============
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
@@ -99,10 +112,12 @@ func Run() error {
 
 	registerRoutes(r, &Deps{
 		Cfg: cfg, DS: ds, RDB: rdb, Log: loggr,
-		RuleHandler: ruleHandler,
-		AuthHandler: authHandler,
-		UserHandler: userHandler,
-		Blocklist:   blocklist,
+		RuleHandler:   ruleHandler,
+		AuthHandler:   authHandler,
+		UserHandler:   userHandler,
+		SyncHandler:   syncHandler,
+		Blocklist:     blocklist,
+		SyncScheduler: syncScheduler,
 	})
 
 	srv := &http.Server{
@@ -123,6 +138,10 @@ func Run() error {
 	<-quit
 	loggr.Info("shutting down server")
 
+	if syncScheduler != nil {
+		_ = syncScheduler.Stop(context.Background())
+	}
+
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	return srv.Shutdown(ctx)
@@ -130,14 +149,16 @@ func Run() error {
 
 // Deps 装配路由所需的依赖。
 type Deps struct {
-	Cfg         *config.Config
-	DS          *db.DataSourceManager
-	RDB         *redisx.Client
-	Log         logger.Logger
-	RuleHandler *ruleengine.Handler
-	AuthHandler *auth.Handler
-	UserHandler *user.Handler
-	Blocklist   *auth.Blocklist
+	Cfg           *config.Config
+	DS            *db.DataSourceManager
+	RDB           *redisx.Client
+	Log           logger.Logger
+	RuleHandler   *ruleengine.Handler
+	AuthHandler   *auth.Handler
+	UserHandler   *user.Handler
+	SyncHandler   *dingtalk_sync.Handler
+	Blocklist     *auth.Blocklist
+	SyncScheduler *dingtalk_sync.Scheduler
 }
 
 func registerRoutes(r *gin.Engine, d *Deps) {
@@ -168,6 +189,11 @@ func registerRoutes(r *gin.Engine, d *Deps) {
 	// 用户管理（默认要求 admin）
 	if d.UserHandler != nil {
 		d.UserHandler.Register(protected)
+	}
+	// 钉钉同步：部门 / 日志 / 调度（要求 admin）
+	if d.SyncHandler != nil {
+		admin := protected.Group("", auth.RequireRole("admin"))
+		d.SyncHandler.Register(admin)
 	}
 }
 
