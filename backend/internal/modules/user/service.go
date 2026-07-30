@@ -19,11 +19,17 @@ type Service struct {
 	ding      *auth.DingTalkClient
 	blocklist *auth.Blocklist
 	db        *sqlx.DB
+	syncOrg   SyncOrgDelegator
 }
 
 // NewService 构造 Service。
 func NewService(repo *Repository, authRepo *auth.Repository, ding *auth.DingTalkClient, blk *auth.Blocklist, db *sqlx.DB) *Service {
 	return &Service{repo: repo, authRepo: authRepo, ding: ding, blocklist: blk, db: db}
+}
+
+// SetSyncOrgDelegator 注入兼容的旧 SyncOrg 入口。
+func (s *Service) SetSyncOrgDelegator(d SyncOrgDelegator) {
+	s.syncOrg = d
 }
 
 // =============================================================
@@ -353,61 +359,17 @@ func (s *Service) ChangePhone(ctx context.Context, id int64, req ChangePhoneReq)
 	return &SyncDingResp{Bound: dingID != "", DingID: dingID, Avatar: avatar}, nil
 }
 
-// SyncOrg 组织架构整体同步（管理员调用）。
+// SyncOrg 组织架构同步（兼容入口，委托给新的完整同步服务）。
 //
-// 实现策略：
-//  1. 通过钉钉 /topapi/v2/user/list 拉取部门用户列表（简化版：直接用手机号匹配回填）；
-//  2. 对每个钉钉 user：若本地存在（phone 命中）则更新 ding_id/avatar；否则按需创建；
-//  3. 返回统计报告。
-//
-// 当前实现采用"按已存在用户回填"模式（避免在没有完整部门数据时创建大量未授权账号）。
+// 推荐使用 POST /api/v1/dingtalk-sync/trigger。
 func (s *Service) SyncOrg(ctx context.Context) (*SyncOrgResp, error) {
-	report := &SyncOrgResp{}
-	if s.ding == nil {
-		return report, apperrors.New(apperrors.CodeInternal, "钉钉服务未配置")
+	if s.syncOrg == nil {
+		return &SyncOrgResp{}, apperrors.New(apperrors.CodeInternal, "同步服务未配置")
 	}
-	// 简化：从本地活跃用户出发，逐个回查钉钉
-	items, _, err := s.repo.List(ctx, ListUsersReq{Page: 1, PageSize: 200, Role: ""})
-	if err != nil {
-		return report, err
+	if err := s.syncOrg.Trigger(ctx); err != nil {
+		return &SyncOrgResp{}, err
 	}
-	_ = items
-	// 拉取本地全部活跃用户：使用一次 SQL 拉取简化
-	rows, err := s.db.QueryxContext(ctx,
-		`SELECT id, phone FROM users WHERE deleted_at IS NULL AND status = 1 AND phone IS NOT NULL AND phone <> ''`)
-	if err != nil {
-		return report, err
-	}
-	defer rows.Close()
-	type pair struct {
-		id    int64
-		phone string
-	}
-	pairs := []pair{}
-	for rows.Next() {
-		var p pair
-		if err := rows.Scan(&p.id, &p.phone); err != nil {
-			continue
-		}
-		pairs = append(pairs, p)
-	}
-	for _, p := range pairs {
-		info, err := s.ding.GetByPhone(ctx, p.phone)
-		if err != nil {
-			report.Skipped++
-			continue
-		}
-		if info == nil || info.UserID == "" {
-			report.Skipped++
-			continue
-		}
-		if err := s.authRepo.UpdateDingInfo(ctx, p.id, info.UserID, info.Avatar, info.Name); err != nil {
-			report.Failures = append(report.Failures, p.phone)
-			continue
-		}
-		report.Updated++
-	}
-	return report, nil
+	return &SyncOrgResp{Updated: 0}, nil
 }
 
 // =============================================================

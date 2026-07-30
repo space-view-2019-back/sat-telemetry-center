@@ -103,6 +103,8 @@ func Run() error {
 		syncHandler = dingtalk_sync.NewHandler(syncSvc)
 		syncScheduler = dingtalk_sync.NewScheduler(syncSvc)
 		syncScheduler.Start()
+		// 把新同步服务注入到 user 模块的兼容入口
+		userSvc.SetSyncOrgDelegator(user.NewSyncOrgAdapter(syncSvc))
 	}
 
 	// ============ HTTP ============
