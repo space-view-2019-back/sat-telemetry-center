@@ -1,0 +1,40 @@
+{
+  "name": "sat-telemetry-eval-frontend",
+  "version": "0.1.0",
+  "private": true,
+  "description": "卫星遥测数据评估系统前端",
+  "scripts": {
+    "dev": "umi dev",
+    "build": "umi build",
+    "preview": "umi preview",
+    "setup": "umi setup",
+    "lint": "eslint . --ext .ts,.tsx",
+    "format": "prettier --write \"src/**/*.{ts,tsx,css,less}\"",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "dependencies": {
+    "@ant-design/icons": "^5.5.0",
+    "@umijs/max": "^4.6.0",
+    "ahooks": "^3.7.8",
+    "antd": "^5.21.0",
+    "@ant-design/pro-components": "^2.7.0",
+    "axios": "^1.7.7",
+    "dayjs": "^1.11.13",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "zustand": "^4.5.5"
+  },
+  "devDependencies": {
+    "@types/react": "^18.3.10",
+    "@types/react-dom": "^18.3.0",
+    "@umijs/lint": "^4.4.0",
+    "eslint": "^8.57.1",
+    "prettier": "^3.3.3",
+    "typescript": "^5.3.3",
+    "vitest": "^2.1.1"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

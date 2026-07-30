@@ -1,0 +1,15 @@
+app:
+  env: test
+  port: 8001
+
+datasources:
+  primary:
+    host: 127.0.0.1
+    name: sat_telemetry_center_test
+  telemetry:
+    host: 127.0.0.1
+    db: space_fusion_satellite_test
+
+jwt:
+  secret: test-secret
+  expire_in_minutes: 60

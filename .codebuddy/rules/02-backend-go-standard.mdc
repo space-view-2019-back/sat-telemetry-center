@@ -1,0 +1,49 @@
+---
+description: Go后端通用开发规范
+alwaysApply: false
+enabled: true
+updatedAt: 2026-07-30T06:46:36.330Z
+provider: 
+---
+
+# Go后端通用开发规范
+## 1.技术栈约束
+语言：Go；依赖：golang-jwt/jwt/v5、casbin
+TDengine驱动强制使用 github.com/taosdata/driver-go/v3 taosWS；废弃taosSql、taosRestful。
+
+## 2.目录与模块结构
+backend/internal/modules/{module}/ 标准文件：
+handler.go / service.go / repository.go / model.go / dto.go / routes.go 可选 workflow.go
+调用链路严格：routes → handler → service/workflow → repository
+
+职责划分：
+handler：仅参数解析、调用service、组装响应，**禁止业务逻辑**
+service：业务校验、领域规则、流程编排
+repository：仅数据访问，不处理HTTP上下文、业务判断
+model：数据库实体；dto：请求响应结构体，二者分离
+
+## 3.配置规范
+配置文件：config.yaml / config.dev.yaml / config.prod.yaml
+环境变量优先级 > 环境配置 > 默认配置；禁止代码硬编码配置。
+TDengine配置必须校验驱动、协议、版本、连接池参数。
+
+## 4.应用启停流程
+启动顺序：配置→日志→PostgreSQL→PG迁移→TDengine→TD迁移→Redis→健康检查→初始化依赖→注册路由→启动http服务
+关闭顺序：停止接收请求→等待任务执行→依次关闭Redis、TDengine、PostgreSQL、日志。
+tdengine.required=true 时，TDengine初始化失败直接终止程序。
+
+## 5.代码规范
+遵循 gofmt + goimports；提交前 go vet、golangci-lint
+包名小写单数；禁止fmt.Println，统一使用platform logger
+所有数据库操作传递context.Context；http接口禁止使用context.Background()
+PostgreSQL业务表默认字段：id、created_at、updated_at；软删除增加deleted_at
+
+## 6.提交规范
+格式：type(module): subject
+示例：feat(judgment): 新增任务重试能力
+支持 feat/fix/refactor/docs/test
+
+## 7.禁止事项
+repository禁止调用service；service禁止直接操作sql.DB；
+禁止模块直接初始化数据源客户端；
+禁止在handler内拼接SQL、执行数据库查询。

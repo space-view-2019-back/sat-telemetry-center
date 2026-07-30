@@ -1,0 +1,37 @@
+---
+description: TDengine 时序数据库开发规范
+alwaysApply: false
+glob: ["backend/**/*.go","backend/internal/platform/migrations/tdengine/**"]
+---
+# TDengine 开发规范
+## 1.基础环境
+目标版本：TDengine 3.3.6.0
+连接协议：ws/wss，端口6041；驱动taosWS
+DSN构建统一封装，日志输出必须脱敏密码。
+
+## 2.数据模型
+采用超级表(STable) + 子表模型。
+遥测超级表基础字段：ts、raw_value、engineering_value、quality_code、receive_time
+标签适合存放：satellite_id、parameter_code、subsystem_code；
+高频变化值、遥测数值**不能作为标签**。
+
+## 3.SQL安全规范
+禁止前端输入直接拼接SQL；动态表名必须白名单校验。
+所有查询强制携带：卫星标识、参数、起止时间；禁止裸查超级表。
+
+## 4.写入规范
+遥测数据采用批量写入；配置单批上限、写入超时、有限重试。
+可恢复错误进行重试；语法错误、权限错误不可重试。
+
+## 5.迁移规范
+TDengine迁移文件存放于 platform/migrations/tdengine
+DDL必须幂等；禁止业务代码动态创建超级表；
+建库指定时间精度、数据保留策略。
+
+## 6.查询性能规范
+大范围时间查询：分段查询、降采样、时间窗口聚合；
+超大时间范围拒绝全量明细查询，转为后台任务。
+
+## 7.错误处理
+TDengine不可用时，依赖接口返回明确业务错误，禁止返回空数据伪装正常；
+区分连接失败、查询超时、参数非法，使用91xxx错误码。

@@ -1,0 +1,40 @@
+---
+description: 多数据源架构规范 PostgreSQL + TDengine + Redis
+alwaysApply: false
+glob: ["backend/internal/**/*.go"]
+---
+# 多数据源开发规范
+## 1.数据源职责边界
+PostgreSQL：用户、角色、菜单、判读规则、任务、摘要、故障诊断、审计日志（事务型业务）
+TDengine：原始遥测、工程值、质量码、逐点判读结果、时序明细
+Redis：登录态、权限缓存、规则缓存、限流、任务临时状态
+
+同一业务数据不重复双写PG和TDengine。
+跨数据源关联只能使用业务标识 satellite_id / rule_id / judgment_task_id 等；禁止自增ID跨库关联。
+
+## 2.Repository约束
+一个repository只能操作单一数据源。
+多数据源业务流程统一在 service.go / workflow.go 编排。
+禁止在repository内部发起跨数据源调用。
+
+## 3.跨数据源流程标准范式
+1. PostgreSQL读取配置/任务
+2. 参数校验、权限校验
+3. TDengine查询时序数据
+4. 内存中完成业务计算、判读
+5. TDengine写入时序明细结果
+6. PostgreSQL写入摘要、更新任务状态
+
+## 4.任务状态机（判读任务）
+pending → running → succeeded / failed / partial / cancelled
+跨数据源写入失败时，必须更新任务状态、记录错误信息、标记可重试标识；禁止掩盖失败。
+幂等键推荐：judgment_task_id + rule_version_id + start_time + end_time
+
+## 5.Redis使用规范
+热点规则、权限信息进行缓存；缓存更新主动失效，避免长期不一致。
+
+## 6.禁止事项
+禁止PG与TDengine跨库JOIN；
+不要一次性加载海量TDengine数据到内存关联；
+不依靠数据库事务保证两个数据源数据一致性；
+禁止无限重试处理写入失败。

@@ -1,0 +1,32 @@
+app:
+  env: prod
+  port: 8001
+
+datasources:
+  primary:
+    host: "${POSTGRES_HOST}"
+    user: "${POSTGRES_USER}"
+    password: "${POSTGRES_PASSWORD}"
+    name: "${POSTGRES_DB}"
+    max_open_conns: 50
+    max_idle_conns: 10
+  telemetry:
+    url: "${TDENGINE_URL}"
+    user: "${TDENGINE_USER}"
+    password: "${TDENGINE_PASSWORD}"
+    db: "${TDENGINE_DB}"
+
+redis:
+  host: "${REDIS_HOST}"
+  password: "${REDIS_PASSWORD}"
+
+jwt:
+  secret: "${JWT_SECRET}"
+  expire_in_minutes: 1440
+
+auth:
+  dingtalk:
+    app_key: "${DINGTALK_APP_KEY}"
+    app_secret: "${DINGTALK_APP_SECRET}"
+    corp_id: "${DINGTALK_CORP_ID}"
+    redirect: "${DINGTALK_REDIRECT}"

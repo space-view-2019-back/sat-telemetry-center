@@ -1,0 +1,62 @@
+# 多数据源
+datasources:
+  # 基础业务库（用户、规则、字典、审计等）
+  primary:
+    driver: postgres
+    host: 10.67.206.150
+    port: 5432
+    user: postgres
+    password: postgres
+    name: sat_telemetry_center
+    sslmode: disable
+    max_open_conns: 20
+    max_idle_conns: 5
+  # 时序库：卫星遥测原始数据查询
+  telemetry:
+    driver: tdengine
+    host: 10.67.206.150
+    port: 6030
+    user: root
+    password: "SpaceView2019@TD"
+    db: space_fusion_satellite
+    secure: false
+
+# Redis（单实例）
+redis:
+  host: 127.0.0.1
+  port: 6379
+  password: "qxsjcloud"
+  db: 0
+
+# JWT
+jwt:
+  secret: change-me-in-production
+  issuer: sat-telemetry-eval
+  expire_in_minutes: 720
+
+# 第三方登录
+auth:
+  # 图形验证码（建议 dev 关闭便于调试）
+  captcha:
+    enabled: true
+    ttl_seconds: 300
+    length: 4
+    width: 160
+    height: 48
+  # 游客池
+  guest:
+    pool_size: 10000
+    lease_hours: 24
+  # 登录策略
+  login:
+    blocklist_ttl_days: 1
+  dingtalk:
+    app_key: "dingdvybe7yf9crstz7c"
+    app_secret: "p1EMToxBpDQ8u5DgDQKa1uvOPDQ9vnQZZsA9D9PS6ztxvdLXEl0vSrmF11vFVvHx"
+    corp_id: "ding04fe3fbe9375715235c2f4657eb6378f"
+    redirect: "http://localhost:8000/auth/dingtalk/callback"
+
+app:
+  name: sat-telemetry-eval
+  env: dev
+  port: 8001

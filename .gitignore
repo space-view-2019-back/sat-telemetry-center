@@ -1,0 +1,47 @@
+# 依赖
+node_modules/
+dist/
+.umi/
+.umi-production/
+.next/
+
+# Go
+backend/bin/
+backend/tmp/
+*.exe
+*.test
+*.out
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# 环境与配置
+.env
+.env.local
+*.local
+config.local.yaml
+
+# 日志与数据
+*.log
+logs/
+data/
+uploads/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+
+# 构建产物
+*.tgz
+*.tar.gz
+coverage/

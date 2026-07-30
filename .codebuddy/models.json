@@ -1,0 +1,16 @@
+{
+  "models": [
+    {
+      "id": "MiniMax-M3",
+      "name": "loacal",
+      "vendor": "OpenAI",
+      "apiKey": "sk-Pffepk4Vj9NVMAwzBd7uhZ6synq1jUkFzST5zUW1mGeQoFth",
+      "url": "http://8.138.255.249:8787/v1/chat/completions",
+      "maxInputTokens": 2000000,
+      "maxOutputTokens": 81920,
+      "supportsToolCall": true,
+      "supportsImages": true,
+      "supportsReasoning": true
+    }
+  ]
+}
