@@ -84,7 +84,10 @@ export async function changeUserPhone(id: number, phone: string): Promise<API.Sy
   });
 }
 
-/** 整体组织架构同步 */
+/**
+ * @deprecated 请使用 dingtalk-sync.ts 的 triggerFullSync。
+ * 该接口保留为兼容入口，内部已切换为新完整同步。
+ */
 export async function syncOrg(): Promise<API.SyncOrgResp> {
   return request<API.SyncOrgResp>({ url: '/api/v1/users/sync-org', method: 'POST' });
 }

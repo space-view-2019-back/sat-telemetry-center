@@ -4,12 +4,15 @@
 export default function access(initialState: { currentUser?: API.CurrentUser } | undefined) {
   const user = initialState?.currentUser;
   const role = user?.role;
+  const isAdmin = role === 'admin';
 
   return {
-    canAdmin: role === 'admin',
-    canUserManage: role === 'admin',
+    canAdmin: isAdmin,
+    canUserManage: isAdmin,
     canViewTelemetry: role === 'admin' || role === 'user' || role === 'guest',
     canWriteRule: role === 'admin' || role === 'user',
+    canManageDepartments: isAdmin,
+    canViewSyncLogs: isAdmin,
     isGuest: role === 'guest',
   };
 }

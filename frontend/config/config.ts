@@ -30,6 +30,8 @@ export default defineConfig({
         { path: '/users', component: '@/modules/user/UserList' },
         { path: '/rules', component: '@/modules/ruleengine/RuleList' },
         { path: '/rules/:id', component: '@/modules/ruleengine/RuleDetail' },
+        { path: '/departments', component: '@/modules/dingtalk-sync/DepartmentListPage' },
+        { path: '/sync-logs', component: '@/modules/dingtalk-sync/SyncLogListPage' },
       ],
     },
   ],

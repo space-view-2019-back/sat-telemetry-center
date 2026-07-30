@@ -24,6 +24,22 @@ const BasicLayout: React.FC = () => {
         access: 'canUserManage',
       },
       {
+        key: 'departments',
+        label: '部门管理',
+        path: '/departments',
+        // 仅管理员可见
+        // @ts-expect-error antd menu 不识别自定义字段
+        access: 'canManageDepartments',
+      },
+      {
+        key: 'sync-logs',
+        label: '同步日志',
+        path: '/sync-logs',
+        // 仅管理员可见
+        // @ts-expect-error antd menu 不识别自定义字段
+        access: 'canViewSyncLogs',
+      },
+      {
         key: 'rules',
         label: '规则引擎',
         path: '/rules',

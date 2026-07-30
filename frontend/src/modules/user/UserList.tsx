@@ -1,6 +1,7 @@
 import React, { useRef, useState } from 'react';
 import {
   Button,
+  Modal,
   Popconfirm,
   Switch,
   Tag,
@@ -17,10 +18,10 @@ import {
   getUser,
   listUsers,
   resetPassword,
-  syncOrg,
   syncUserDing,
   updateUser,
 } from '@/platform/services/user';
+import { triggerFullSync } from '@/platform/services/dingtalk-sync';
 import type { CreateUserBody, UpdateUserBody } from '@/platform/services/user';
 import UserFormModal from './UserFormModal';
 import ResetPasswordModal from './ResetPasswordModal';
@@ -97,17 +98,29 @@ const UserList: React.FC = () => {
     }
   };
 
-  const handleSyncOrg = async () => {
-    const hide = message.loading('正在同步组织架构…', 0);
-    try {
-      const r = await syncOrg();
-      message.success(`同步完成：更新 ${r.updated} / 跳过 ${r.skipped} / 失败 ${r.failures?.length ?? 0}`);
-      reload();
-    } catch (e: any) {
-      message.error(e?.message ?? '同步失败');
-    } finally {
-      hide();
-    }
+  const handleSyncOrg = () => {
+    Modal.confirm({
+      title: '确认同步组织架构？',
+      content: '将从钉钉拉取最新部门与用户，耗时可能较长；同步进行中将无法再次触发。',
+      okText: '开始同步',
+      cancelText: '取消',
+      onOk: async () => {
+        const hide = message.loading('已提交同步任务…', 0);
+        try {
+          await triggerFullSync();
+          message.success('同步任务已提交');
+          reload();
+        } catch (e: any) {
+          if (e?.code === 40900 || e?.data?.code === 40900) {
+            message.error('同步任务正在运行中');
+          } else {
+            message.error(e?.message ?? '同步失败');
+          }
+        } finally {
+          hide();
+        }
+      },
+    });
   };
 
   const openEdit = async (r: API.UserListItem) => {

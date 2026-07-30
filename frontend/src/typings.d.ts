@@ -88,4 +88,58 @@ declare namespace API {
     status: 'draft' | 'checked' | 'published' | 'archived';
     updatedAt: number;
   }
+
+  /** 部门 */
+  interface Department {
+    id: number;
+    ding_dept_id: number;
+    name: string;
+    parent_ding_dept_id: number;
+    parent_id?: number | null;
+    level: number;
+    order_num: number;
+    status: 0 | 1;
+    created_at: string;
+    updated_at: string;
+  }
+
+  /** 部门列表响应 */
+  interface DepartmentListResp {
+    list: API.Department[];
+  }
+
+  /** 同步日志 */
+  interface SyncLog {
+    id: number;
+    sync_type: 'department' | 'user' | 'full';
+    status: 'running' | 'success' | 'failed';
+    start_at: string;
+    end_at?: string | null;
+    duration_seconds?: number;
+    total_departments: number;
+    synced_departments: number;
+    failed_departments: number;
+    total_users: number;
+    synced_users: number;
+    failed_users: number;
+    deactivated_users: number;
+    error_message?: string;
+    created_at: string;
+  }
+
+  /** 同步状态 */
+  interface SyncStatus {
+    is_running: boolean;
+    last_sync_at?: string | null;
+    last_sync_type?: string;
+    last_sync_status?: string;
+  }
+
+  /** 同步日志列表请求参数 */
+  interface SyncLogListParams {
+    sync_type?: 'department' | 'user' | 'full';
+    status?: 'running' | 'success' | 'failed';
+    page?: number;
+    page_size?: number;
+  }
 }
