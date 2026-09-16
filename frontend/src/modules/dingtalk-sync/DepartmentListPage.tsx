@@ -1,12 +1,15 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Button,
+  Empty,
   Modal,
   Spin,
+  Table,
   Tag,
   Tooltip,
   message,
 } from 'antd';
+import type { ColumnsType } from 'antd/es/table';
 import { PageContainer } from '@ant-design/pro-components';
 import {
   getSyncStatus,
@@ -41,11 +44,13 @@ const DepartmentListPage: React.FC = () => {
     reload();
   }, []);
 
+  // 直接用 buildDepartmentTree 的输出作为 dataSource：
+  // antd Table 的 expandable + childrenColumnName 即可渲染为真正的树状可折叠表格。
   const tree = useMemo(() => buildDepartmentTree(data), [data]);
 
   const handleTrigger = () => {
     Modal.confirm({
-      title: '确认同步组织架构？',
+      title: '确认同步部门管理？',
       content: '将从钉钉拉取最新部门与用户，耗时可能较长；同步进行中将无法再次触发。',
       okText: '开始同步',
       cancelText: '取消',
@@ -79,30 +84,49 @@ const DepartmentListPage: React.FC = () => {
     });
   };
 
-  const renderNode = (node: DepartmentNode): React.ReactNode => (
-    <tr key={node.id}>
-      <td>{node.id}</td>
-      <td>
-        <span style={{ paddingLeft: (node.level - 1) * 16 }}>{node.name}</span>
-      </td>
-      <td>{node.ding_dept_id}</td>
-      <td>{node.level}</td>
-      <td>{node.order_num}</td>
-      <td>
-        {node.status === 1 ? <Tag color="green">启用</Tag> : <Tag>停用</Tag>}
-      </td>
-    </tr>
-  );
-
-  const flattenWithLevel = (nodes: DepartmentNode[], out: DepartmentNode[] = []): DepartmentNode[] => {
-    nodes.forEach((n) => {
-      out.push(n);
-      if (n.children) flattenWithLevel(n.children, out);
-    });
-    return out;
-  };
-
-  const rows = flattenWithLevel(tree);
+  const columns: ColumnsType<DepartmentNode> = [
+    {
+      title: '名称',
+      dataIndex: 'name',
+      key: 'name',
+      render: (_, r) => (
+        <span style={{ color: r.status === 1 ? undefined : '#999' }}>
+          {r.name}
+          {r.status !== 1 && (
+            <Tag color="default" style={{ marginLeft: 8 }}>
+              停用
+            </Tag>
+          )}
+        </span>
+      ),
+    },
+    {
+      title: '钉钉部门 ID',
+      dataIndex: 'ding_dept_id',
+      key: 'ding_dept_id',
+      width: 160,
+    },
+    {
+      title: '层级',
+      dataIndex: 'level',
+      key: 'level',
+      width: 90,
+    },
+    {
+      title: '排序',
+      dataIndex: 'order_num',
+      key: 'order_num',
+      width: 90,
+    },
+    {
+      title: '状态',
+      dataIndex: 'status',
+      key: 'status',
+      width: 110,
+      render: (status: number) =>
+        status === 1 ? <Tag color="green">启用</Tag> : <Tag>停用</Tag>,
+    },
+  ];
 
   return (
     <PageContainer
@@ -121,35 +145,36 @@ const DepartmentListPage: React.FC = () => {
     >
       <div style={{ marginBottom: 12 }}>
         <Button type="primary" onClick={handleTrigger} loading={running} disabled={running}>
-          同步组织架构
+          同步部门管理
         </Button>
         <Button style={{ marginLeft: 8 }} onClick={reload} loading={loading}>
           刷新
         </Button>
       </div>
-      <table style={{ width: '100%', borderCollapse: 'collapse' }} data-testid="dept-table">
-        <thead>
-          <tr style={{ background: '#fafafa', textAlign: 'left' }}>
-            <th style={{ padding: 8, width: 80 }}>ID</th>
-            <th style={{ padding: 8 }}>名称</th>
-            <th style={{ padding: 8, width: 120 }}>钉钉部门 ID</th>
-            <th style={{ padding: 8, width: 80 }}>层级</th>
-            <th style={{ padding: 8, width: 80 }}>排序</th>
-            <th style={{ padding: 8, width: 100 }}>状态</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.length === 0 ? (
-            <tr>
-              <td colSpan={6} style={{ textAlign: 'center', padding: 24, color: '#999' }}>
-                暂无数据，请先执行同步
-              </td>
-            </tr>
-          ) : (
-            rows.map(renderNode)
-          )}
-        </tbody>
-      </table>
+      {/* 树状可折叠表格：dataSource 直接传树形结构，由 antd Table 的 expandable 渲染缩进 + 展开/收起箭头。 */}
+      <Table<DepartmentNode>
+        rowKey="id"
+        columns={columns}
+        dataSource={tree}
+        loading={loading}
+        size="middle"
+        bordered
+        pagination={false}
+        locale={{
+          emptyText: (
+            <Empty
+              image={Empty.PRESENTED_IMAGE_SIMPLE}
+              description="暂无数据，请先执行同步"
+            />
+          ),
+        }}
+        expandable={{
+          // 树状折叠：childrenColumnName 指定子树字段；默认全展开。
+          childrenColumnName: 'children',
+          defaultExpandAllRows: true,
+          indentSize: 24,
+        }}
+      />
     </PageContainer>
   );
 };

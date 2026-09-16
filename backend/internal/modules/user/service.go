@@ -2,8 +2,10 @@ package user
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/jmoiron/sqlx"
@@ -306,10 +308,28 @@ func (s *Service) SyncDingByPhone(ctx context.Context, id int64, phone string) (
 		_ = s.authRepo.ClearDingInfo(ctx, id)
 		return &SyncDingResp{Bound: false}, nil
 	}
-	if err := s.authRepo.UpdateDingInfo(ctx, id, info.UserID, info.Avatar, info.Name); err != nil {
+
+	// getbymobile 接口只返回 userid/unionid/name/mobile，**不含 avatar**。
+	// 用拿到的 userid 再调一次 user/get，补全头像字段。
+	// 失败/限流时降级：avatar 留空（SQL 用 NULLIF 跳过，不会把已有头像清掉）。
+	avatar := info.Avatar
+	name := info.Name
+	if detail, derr := s.ding.GetUserDetail(ctx, info.UserID); derr == nil && detail != nil {
+		if detail.Avatar != "" {
+			avatar = detail.Avatar
+		}
+		if detail.Name != "" {
+			name = detail.Name
+		}
+	} else if derr != nil && !errors.Is(derr, auth.ErrDingTalkRateLimited) {
+		// 非限流错误（如网络抖动）记录但不阻断主流程
+		_ = derr
+	}
+
+	if err := s.authRepo.UpdateDingInfo(ctx, id, info.UserID, avatar, name); err != nil {
 		return nil, err
 	}
-	return &SyncDingResp{Bound: true, DingID: info.UserID, Avatar: info.Avatar}, nil
+	return &SyncDingResp{Bound: true, DingID: info.UserID, Avatar: avatar}, nil
 }
 
 // ChangePhone 修改手机号，自动同步钉钉。
@@ -336,6 +356,17 @@ func (s *Service) ChangePhone(ctx context.Context, id int64, req ChangePhoneReq)
 			dingID = info.UserID
 			avatar = info.Avatar
 			name = info.Name
+			// getbymobile 不返回 avatar，补调一次 user/get 拿头像
+			if dingID != "" {
+				if detail, derr := s.ding.GetUserDetail(ctx, dingID); derr == nil && detail != nil {
+					if detail.Avatar != "" {
+						avatar = detail.Avatar
+					}
+					if detail.Name != "" {
+						name = detail.Name
+					}
+				}
+			}
 		}
 	} else {
 		clearDing = true
@@ -378,12 +409,12 @@ func (s *Service) SyncOrg(ctx context.Context) (*SyncOrgResp, error) {
 
 func toResp(u *User) *UserResp {
 	r := &UserResp{
-		ID:          u.ID,
-		Username:    u.Username,
-		Role:        string(u.Role),
-		Status:      u.Status,
-		CreatedAt:   u.CreatedAt,
-		UpdatedAt:   u.UpdatedAt,
+		ID:           strconv.FormatInt(u.ID, 10),
+		Username:     u.Username,
+		Role:         string(u.Role),
+		Status:       u.Status,
+		CreatedAt:    u.CreatedAt,
+		UpdatedAt:    u.UpdatedAt,
 		TokenVersion: u.TokenVersion,
 	}
 	if u.Email.Valid {
@@ -412,8 +443,8 @@ func toResp(u *User) *UserResp {
 }
 
 func toListItem(u UserSummary) UserListItemResp {
-	return UserListItemResp{
-		ID:        u.ID,
+	item := UserListItemResp{
+		ID:        strconv.FormatInt(u.ID, 10),
 		Username:  u.Username,
 		Email:     u.Email,
 		Phone:     u.Phone,
@@ -424,6 +455,31 @@ func toListItem(u UserSummary) UserListItemResp {
 		Status:    u.Status,
 		CreatedAt: u.CreatedAt,
 	}
+	// 解析 json_agg 输出的部门列表。NULL / 空 / 解析失败都视为空切片。
+	// json_agg 里 d.id / d.ding_dept_id 是 int64（PG bigint），不能直接 unmarshal 进
+	// DepartmentRef（string 字段），先解析到 raw 临时结构，再 FormatInt 转字符串。
+	if len(u.Departments) > 0 {
+		var raw []struct {
+			ID         int64  `json:"id"`
+			Name       string `json:"name"`
+			DingDeptID int64  `json:"ding_dept_id"`
+		}
+		if err := json.Unmarshal(u.Departments, &raw); err == nil {
+			deps := make([]DepartmentRef, 0, len(raw))
+			for _, d := range raw {
+				deps = append(deps, DepartmentRef{
+					ID:         strconv.FormatInt(d.ID, 10),
+					Name:       d.Name,
+					DingDeptID: strconv.FormatInt(d.DingDeptID, 10),
+				})
+			}
+			item.Departments = deps
+		}
+	}
+	if item.Departments == nil {
+		item.Departments = []DepartmentRef{}
+	}
+	return item
 }
 
 func pageSize(p int) int {

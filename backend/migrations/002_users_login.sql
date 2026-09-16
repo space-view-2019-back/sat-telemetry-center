@@ -52,7 +52,7 @@ CREATE INDEX IF NOT EXISTS users_role_status_idx
 
 -- ============== 2. login_logs 表 ==============
 CREATE TABLE IF NOT EXISTS login_logs (
-    id          BIGSERIAL PRIMARY KEY,
+    id          BIGINT PRIMARY KEY,            -- 雪花 ID（snowflake），由应用层生成
     user_id     BIGINT REFERENCES users (id) ON DELETE SET NULL,
     username    VARCHAR(64),
     login_type  VARCHAR(16)  NOT NULL,             -- password / dingtalk / guest
@@ -86,8 +86,13 @@ CREATE INDEX IF NOT EXISTS guest_slots_free_idx
     WHERE occupied = FALSE;
 
 -- 3.1 预创建 10000 个游客账号（已存在的会跳过）
-INSERT INTO users (username, role, status, password_hash, created_at, updated_at)
-SELECT 'guest_' || n, 'guest', 1, '', NOW(), NOW()
+-- 注意：id 列已改为雪花 ID，必须显式生成；这里使用区间 [100000, 110000) 的固定 ID。
+-- snowflake epoch（1700000000000 = 2023-11-14 毫秒）<< 22 ≈ 7.13e15，远大于此区间，
+-- 保证预创建 ID 与业务 snowflake 输出永不冲突。
+INSERT INTO users (id, username, role, status, password_hash, created_at, updated_at)
+SELECT
+    100000::BIGINT + n AS id,
+    'guest_' || n, 'guest', 1, '', NOW(), NOW()
   FROM generate_series(1, 10000) AS n
 ON CONFLICT (username) DO NOTHING;
 

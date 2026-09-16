@@ -6,10 +6,11 @@ datasources:
   primary:
     host: 127.0.0.1
     name: sat_telemetry_center_test
+    auto_migrate: true
   telemetry:
     host: 127.0.0.1
     db: space_fusion_satellite_test
 
 jwt:
   secret: test-secret
-  expire_in_minutes: 60
+  expire_in_minutes: 43200  # 30 天

@@ -13,20 +13,31 @@ import (
 	"time"
 )
 
-// DingTalkClient 钉钉 OAuth 客户端。
+// DingTalkClient 钉钉 OAuth2.0 客户端。
 //
-// 钉钉扫码登录分两步：
-//  1. 浏览器跳转到 https://oapi.dingtalk.com/connect/qrconnect?...，用户扫码后回调 `redirect` 携带 `code` 与 `state`。
-//  2. 后端用 `appKey`(原 appid) / `appSecret` 调 `sns/getuserinfo_bycode` 换取 `nick` / `unionid`。
+// 钉钉扫码登录（OAuth2.0 标准流程，参考
+// https://help.dingtalk.io/zh/open/development/obtain-identity-credentials）：
+//  1. 浏览器跳转到 https://login.dingtalk.com/oauth2/auth?client_id=AppKey&scope=openid&prompt=consent&...
+//     用户扫码确认 → 302 回调 redirect_uri，携带 ?authCode=...&state=...
+//  2. 后端用 AppKey/AppSecret 调 https://api.dingtalk.com/v1.0/oauth2/userAccessToken
+//     换取 accessToken / unionId / openId；再调 /v1.0/contact/users/me 补 nick。
 //
-// AppKey 是钉钉开放平台对「应用」的标识，CorpID 是「企业」的标识；扫码登录需要二者配合：
-// 前端用 `appid=AppKey&corp_id=CorpID` 跳转到授权页。
+// 注意：钉钉 OAuth2.0 标准登录流程统一走 api.dingtalk.com；
+// 老的 api.dingtalk.io 域名当前会无差别返回 "Secret 错误"（实测），
+// 即使 AppKey/AppSecret 完全正确也不能用。所有 v1.0/oauth2/* 接口必须用 .com。
+//
+// AppKey 是钉钉开放平台对「应用」的标识，CorpID 是「企业」的标识；
+// OAuth2.0 登录只用到 AppKey/AppSecret。
 type DingTalkClient struct {
 	AppKey    string // 原 appid，开放平台应用 key
 	AppSecret string // 应用 secret
 	CorpID    string // 企业 corpId
 	Redirect  string // 扫码回调地址
-	HTTP      *http.Client
+	// RootDeptID 企业根部门 ID。钉钉 v2 没有接口能一次拿全部门树，
+	// 必须客户端 BFS，且需要知道从哪个父部门开始遍历。
+	// 留空时 fallback 到 1（多数自建应用根部门确实是 1）。
+	RootDeptID int64
+	HTTP       *http.Client
 
 	mu           sync.Mutex
 	cachedToken  string
@@ -36,11 +47,12 @@ type DingTalkClient struct {
 // NewDingTalkClient 创建客户端。
 func NewDingTalkClient(appKey, appSecret, corpID, redirect string) *DingTalkClient {
 	return &DingTalkClient{
-		AppKey:    appKey,
-		AppSecret: appSecret,
-		CorpID:    corpID,
-		Redirect:  redirect,
-		HTTP:      &http.Client{Timeout: 30 * time.Second},
+		AppKey:     appKey,
+		AppSecret:  appSecret,
+		CorpID:     corpID,
+		Redirect:   redirect,
+		RootDeptID: 1,
+		HTTP:       &http.Client{Timeout: 30 * time.Second},
 	}
 }
 
@@ -53,13 +65,50 @@ type AccessTokenResp struct {
 	ExpiresIn   int    `json:"expires_in"`
 }
 
-// UserInfoResp 通过 sns/getuserinfo_bycode 拿到的用户信息。
+// UserInfoResp 钉钉新 OAuth2.0 流程返回的用户信息。
+//
+// 钉钉官方 OAuth2.0 登录标准流程（参考
+// https://help.dingtalk.io/zh/open/development/obtain-identity-credentials）：
+//  1. 前端跳转到 https://login.dingtalk.com/oauth2/auth?client_id=...&response_type=code&scope=openid&prompt=consent&...
+//     用户扫码确认 → 302 回调 redirect_uri，携带 ?authCode=...&state=...
+//  2. 后端用 authCode 调 https://api.dingtalk.com/v1.0/oauth2/userAccessToken
+//     换取 accessToken / refreshToken / unionId / openId 等。
+//  3. 用 accessToken + accessKey 调 https://api.dingtalk.com/v1.0/contact/users/me
+//     获取 nick / avatar / mobile 等详情。
 type UserInfoResp struct {
 	ErrCode int    `json:"errcode"`
 	ErrMsg  string `json:"errmsg"`
 	Nick    string `json:"nick"`
 	UnionID string `json:"unionid"`
 	OpenID  string `json:"openid"`
+	// Mobile 来自 /v1.0/contact/users/me；可能为空（用户未授权或未设置手机号）。
+	// 用于钉钉登录时按手机号匹配本地用户，避免重复创建。
+	Mobile string `json:"mobile"`
+}
+
+// AccessTokenOAuthResp /v1.0/oauth2/userAccessToken 响应。
+type AccessTokenOAuthResp struct {
+	AccessToken  string `json:"accessToken"`
+	RefreshToken string `json:"refreshToken"`
+	ExpireIn     int    `json:"expireIn"`
+	Scope        string `json:"scope"`
+	CorpId       string `json:"corpId"`
+	UnionId      string `json:"unionId"`
+	OpenId       string `json:"openId"`
+	Nick         string `json:"nick"`
+}
+
+// UserMeResp /v1.0/contact/users/me 响应。
+type UserMeResp struct {
+	Nick       string  `json:"nick"`
+	UnionId    string  `json:"unionId"`
+	OpenId     string  `json:"openId"`
+	Mobile     string  `json:"mobile"`
+	Email      string  `json:"email"`
+	Avatar     string  `json:"avatar"`
+	DeptIdList []int64 `json:"deptIdList"`
+	Admin      bool    `json:"admin"`
+	Active     bool    `json:"active"`
 }
 
 // UserByMobileResp 通过 topapi/v2/user/getbymobile 查到的用户。
@@ -111,29 +160,57 @@ type DingUser struct {
 }
 
 // DepartmentListResp 部门列表响应。
+//
+// 钉钉 topapi/v2/department/listsub 返回的子部门结构（实测）：
+//   - dept_id      部门 ID
+//   - name         部门名称
+//   - parent_id    父部门 ID（注意是 parent_id 不是 parentid）
+//   - order        排序
+//   - ext          扩展信息（含 faceCount 字段）
+//   - auto_add_user
+//   - create_dept_group
 type DepartmentListResp struct {
 	ErrCode int    `json:"errcode"`
 	ErrMsg  string `json:"errmsg"`
 	Result  []struct {
-		DeptID   int64  `json:"dept_id"`
-		Name     string `json:"name"`
-		ParentID int64  `json:"parentid"`
-		Order    int    `json:"order"`
+		DeptID          int64  `json:"dept_id"`
+		Name            string `json:"name"`
+		ParentID        int64  `json:"parent_id"`
+		Order           int    `json:"order"`
+		AutoAddUser     bool   `json:"auto_add_user"`
+		CreateDeptGroup bool   `json:"create_dept_group"`
+		Ext             string `json:"ext"`
 	} `json:"result"`
 }
 
 // UserListResp 部门用户列表响应。
+//
+// 钉钉 topapi/v2/user/list 返回结构：
+//
+//	errcode / errmsg / result.page_list（page_list 含 list + has_more + next_cursor）
 type UserListResp struct {
-	ErrCode  int    `json:"errcode"`
-	ErrMsg   string `json:"errmsg"`
-	HasMore  bool   `json:"has_more"`
-	NextPage int    `json:"next_page"`
-	Result   []struct {
-		UserID string `json:"userid"`
-		Name   string `json:"name"`
-		Mobile string `json:"mobile"`
-		Avatar string `json:"avatar"`
-		DeptIDList []int64 `json:"dept_id_list"`
+	ErrCode int    `json:"errcode"`
+	ErrMsg  string `json:"errmsg"`
+	Result  struct {
+		HasMore    bool `json:"has_more"`
+		NextCursor int  `json:"next_cursor"`
+		List       []struct {
+			UserID     string  `json:"userid"`
+			Name       string  `json:"name"`
+			Mobile     string  `json:"mobile"`
+			Avatar     string  `json:"avatar"`
+			DeptIDList []int64 `json:"dept_id_list"`
+			DeptIDs    []int64 `json:"dept_ids"`
+			Admin      bool    `json:"admin"`
+			Active     bool    `json:"active"`
+			Email      string  `json:"email"`
+			OrgEmail   string  `json:"org_email"`
+			HiredDate  int64   `json:"hired_date"`
+			JobNumber  string  `json:"job_number"`
+			Position   string  `json:"position"`
+			Tel        string  `json:"tel"`
+			WorkPlace  string  `json:"work_place"`
+		} `json:"list"`
 	} `json:"result"`
 }
 
@@ -142,65 +219,130 @@ type UserDetailResp struct {
 	ErrCode int    `json:"errcode"`
 	ErrMsg  string `json:"errmsg"`
 	Result  struct {
-		UserID string `json:"userid"`
-		Name   string `json:"name"`
-		Mobile string `json:"mobile"`
-		Avatar string `json:"avatar"`
+		UserID     string  `json:"userid"`
+		Name       string  `json:"name"`
+		Mobile     string  `json:"mobile"`
+		Avatar     string  `json:"avatar"`
 		DeptIDList []int64 `json:"dept_id_list"`
 	} `json:"result"`
 }
 
 // BuildAuthorizeURL 生成扫码登录授权页 URL（前端跳转用）。
 //
-// 官方格式：https://oapi.dingtalk.com/connect/qrconnect?appid=APPKEY&response_type=code&scope=snsapi_login&state=STATE&redirect_uri=REDIRECT
-func (c *DingTalkClient) BuildAuthorizeURL(state string) string {
+// 官方 OAuth2.0 扫码登录端点（企业内部应用）：
+//
+//	https://login.dingtalk.com/oauth2/auth?...
+//
+// 参数（参考 https://help.dingtalk.io/zh/open/development/obtain-identity-credentials）：
+//   - client_id   应用 AppKey（企业内部应用）
+//   - response_type  固定 "code"
+//   - scope       "openid"（仅拿用户标识）或 "openid corpid"（同时拿 corpId）
+//   - prompt      "consent" 强制进入授权确认页
+//   - state       防 CSRF，回调时原样返回
+//   - redirect_uri   回调地址（必须与钉钉后台配置的域名一致）
+//
+// 若 redirectOverride 非空，使用该值作为本次跳转的 redirect_uri（用于内嵌
+// 二维码场景：让钉钉 302 回到后端中转页，再由中转页换 token）。否则使用
+// 客户端配置的 Redirect（默认前端的 /auth/dingtalk/callback）。
+func (c *DingTalkClient) BuildAuthorizeURL(state string, redirectOverride ...string) string {
 	q := url.Values{}
-	q.Set("appid", c.AppKey)
+	q.Set("client_id", c.AppKey)
 	q.Set("response_type", "code")
-	q.Set("scope", "snsapi_login")
+	q.Set("scope", "openid")
+	q.Set("prompt", "consent")
 	q.Set("state", state)
-	if c.Redirect != "" {
-		q.Set("redirect_uri", c.Redirect)
+	redirect := c.Redirect
+	if len(redirectOverride) > 0 && redirectOverride[0] != "" {
+		redirect = redirectOverride[0]
 	}
-	return "https://oapi.dingtalk.com/connect/qrconnect?" + q.Encode()
+	if redirect != "" {
+		q.Set("redirect_uri", redirect)
+	}
+	return "https://login.dingtalk.com/oauth2/auth?" + q.Encode()
 }
 
-// FetchUserAccessToken 通过用户授权码换取 unionid / nick。
-func (c *DingTalkClient) FetchUserAccessToken(ctx context.Context, code string) (*UserInfoResp, error) {
-	form := url.Values{}
-	form.Set("appid", c.AppKey)
-	form.Set("appsecret", c.AppSecret)
-	form.Set("code", code)
-	form.Set("grant_type", "authorization_code")
-
+// FetchUserAccessToken 通过 authCode 走完整 OAuth2.0 流程，返回 unionid / nick。
+//
+// 钉钉官方 OAuth2.0 流程（参考
+// https://help.dingtalk.io/zh/open/development/obtain-identity-credentials）：
+//  1. POST https://api.dingtalk.com/v1.0/oauth2/userAccessToken
+//     Body: {clientId, clientSecret, code, grantType:"authorization_code"}
+//     拿 accessToken / unionId / openId。
+//  2. GET https://api.dingtalk.com/v1.0/contact/users/me
+//     Header: x-acs-dingtalk-access-token + x-acs-dingtalk-access-key
+//     拿 nick / avatar 等详情。
+//
+// 第 2 步失败时不致命，nick 降级为空，unionId/openId 仍以第 1 步为准。
+func (c *DingTalkClient) FetchUserAccessToken(ctx context.Context, authCode string) (*UserInfoResp, error) {
+	if c.AppKey == "" || c.AppSecret == "" {
+		return nil, ErrDingTalkNotConfigured
+	}
+	// 第 1 步：换 accessToken
+	tokenBody, _ := json.Marshal(map[string]any{
+		"clientId":     c.AppKey,
+		"clientSecret": c.AppSecret,
+		"code":         authCode,
+		"grantType":    "authorization_code",
+	})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
-		"https://oapi.dingtalk.com/sns/getuserinfo_bycode", strings.NewReader(form.Encode()))
+		"https://api.dingtalk.com/v1.0/oauth2/userAccessToken",
+		strings.NewReader(string(tokenBody)))
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-
+	req.Header.Set("Content-Type", "application/json")
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("dingtalk request: %w", err)
+		return nil, fmt.Errorf("dingtalk userAccessToken: %w", err)
 	}
 	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	var tk AccessTokenOAuthResp
+	if err := json.Unmarshal(raw, &tk); err != nil {
+		return nil, fmt.Errorf("decode userAccessToken: %w (raw=%s)", err, string(raw))
+	}
+	if tk.AccessToken == "" {
+		return nil, fmt.Errorf("dingtalk userAccessToken failed (raw=%s)", string(raw))
+	}
 
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, err
+	out := &UserInfoResp{
+		Nick:    tk.Nick,
+		UnionID: tk.UnionId,
+		OpenID:  tk.OpenId,
 	}
-	var out UserInfoResp
-	if err := json.Unmarshal(body, &out); err != nil {
-		return nil, fmt.Errorf("decode dingtalk response: %w (raw=%s)", err, string(body))
+
+	// 第 2 步：取用户详情（失败不致命）
+	meReq, err := http.NewRequestWithContext(ctx, http.MethodGet,
+		"https://api.dingtalk.com/v1.0/contact/users/me", nil)
+	if err == nil {
+		meReq.Header.Set("x-acs-dingtalk-access-token", tk.AccessToken)
+		meReq.Header.Set("x-acs-dingtalk-access-key", c.AppKey)
+		if meResp, err := c.HTTP.Do(meReq); err == nil {
+			defer meResp.Body.Close()
+			meRaw, _ := io.ReadAll(meResp.Body)
+			var me UserMeResp
+			if json.Unmarshal(meRaw, &me) == nil {
+				if out.UnionID == "" {
+					out.UnionID = me.UnionId
+				}
+				if out.OpenID == "" {
+					out.OpenID = me.OpenId
+				}
+				if out.Nick == "" {
+					out.Nick = me.Nick
+				}
+				// mobile 通常在 users/me 返回；userAccessToken 响应里不返回 mobile。
+				if out.Mobile == "" {
+					out.Mobile = me.Mobile
+				}
+			}
+		}
 	}
-	if out.ErrCode != 0 {
-		return nil, fmt.Errorf("dingtalk error %d: %s", out.ErrCode, out.ErrMsg)
-	}
+
 	if out.UnionID == "" {
-		return nil, fmt.Errorf("dingtalk empty unionid: %s", string(body))
+		return nil, fmt.Errorf("dingtalk empty unionid (raw token resp=%s)", string(raw))
 	}
-	return &out, nil
+	return out, nil
 }
 
 // GetByPhone 按手机号查询钉钉用户（开放平台内部接口）。
@@ -265,28 +407,47 @@ func (c *DingTalkClient) GetByPhone(ctx context.Context, mobile string) (*UserMo
 	}, nil
 }
 
-// ListAllDepartments 递归拉取企业全部部门，根 ID 默认 1。
+// ListAllDepartments 客户端 BFS 拉取企业全部部门。
+//
+// 钉钉 v2 部门接口（listsub / listsub_ids / department/list）均只返回「当前部门
+// 的下一级」子部门，没有任何接口能一次拿全整棵树，必须客户端递归遍历。
+//
+// 关键前提：必须知道从哪个 dept_id 开始 BFS。不同企业根部门 ID 不一定为 1，
+// 需要通过配置显式传入（auth.dingtalk.root_dept_id）；缺省 fallback 到 1。
+//
+// 实现：
+//   - 用 visited 集合去重（按 ding_dept_id）；
+//   - 用 queue 做 BFS，从 RootDeptID 开始，依次拉取每个部门的子部门；
+//   - 每个部门只入 out 一次；
+//   - 根部门自身不进入 out（只作为遍历起点）。
 func (c *DingTalkClient) ListAllDepartments(ctx context.Context) ([]DingDept, error) {
 	if c.AppKey == "" || c.AppSecret == "" {
 		return nil, ErrDingTalkNotConfigured
 	}
-	visited := map[int64]bool{}
-	queue := []int64{1}
+	root := c.RootDeptID
+	if root <= 0 {
+		root = 1
+	}
+	// expanded 用来跳过「已尝试拉取过子部门」的父亲，避免重复请求 / 死循环。
+	// 子部门 ID 自身只有在「被加进 out 之后」才允许跳过去重，避免 BFS 在
+	// 第一轮就把子部门提前 visited，导致后续无法继续往下遍历。
+	expanded := map[int64]bool{}
 	out := []DingDept{}
+	queue := []int64{root}
 	for len(queue) > 0 {
 		pid := queue[0]
 		queue = queue[1:]
-		if visited[pid] {
+		if expanded[pid] {
 			continue
 		}
-		visited[pid] = true
+		expanded[pid] = true
 		subs, err := c.listSubDepartments(ctx, pid)
 		if err != nil {
 			return nil, err
 		}
 		for _, d := range subs {
 			out = append(out, d)
-			if !visited[d.ID] {
+			if !expanded[d.ID] {
 				queue = append(queue, d.ID)
 			}
 		}
@@ -300,8 +461,8 @@ func (c *DingTalkClient) listSubDepartments(ctx context.Context, parentID int64)
 		return nil, err
 	}
 	body := map[string]any{
-		"lang":  "zh_CN",
-		"id":    parentID,
+		"lang":        "zh_CN",
+		"dept_id":     parentID,
 		"fetch_child": false,
 	}
 	buf, _ := json.Marshal(body)
@@ -359,15 +520,15 @@ func (c *DingTalkClient) ListDeptUsers(ctx context.Context, dingDeptID int64, pa
 		return nil, 0, false, err
 	}
 	body := map[string]any{
-		"dept_id": dingDeptID,
-		"cursor":  page,
-		"size":    size,
+		"dept_id":              dingDeptID,
+		"cursor":               page,
+		"size":                 size,
 		"contain_access_limit": false,
-		"language": "zh_CN",
+		"language":             "zh_CN",
 	}
 	buf, _ := json.Marshal(body)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
-		"https://oapi.dingtalk.com/topapi/v2/user/listbypage?access_token="+url.QueryEscape(token),
+		"https://oapi.dingtalk.com/topapi/v2/user/list?access_token="+url.QueryEscape(token),
 		strings.NewReader(string(buf)))
 	if err != nil {
 		return nil, 0, false, err
@@ -389,17 +550,21 @@ func (c *DingTalkClient) ListDeptUsers(ctx context.Context, dingDeptID int64, pa
 	if out.ErrCode != 0 {
 		return nil, 0, false, fmt.Errorf("dingtalk listbypage error %d: %s", out.ErrCode, out.ErrMsg)
 	}
-	users := make([]DingUser, 0, len(out.Result))
-	for _, u := range out.Result {
+	users := make([]DingUser, 0, len(out.Result.List))
+	for _, u := range out.Result.List {
+		depts := u.DeptIDs
+		if len(depts) == 0 {
+			depts = u.DeptIDList
+		}
 		users = append(users, DingUser{
 			UserID:  u.UserID,
 			Name:    u.Name,
 			Mobile:  u.Mobile,
 			Avatar:  u.Avatar,
-			DeptIDs: u.DeptIDList,
+			DeptIDs: depts,
 		})
 	}
-	return users, out.NextPage, out.HasMore, nil
+	return users, out.Result.NextCursor, out.Result.HasMore, nil
 }
 
 // GetUserDetail 通过 userid 获取钉钉用户详情（含手机号）。
@@ -415,7 +580,7 @@ func (c *DingTalkClient) GetUserDetail(ctx context.Context, dingUserID string) (
 		return nil, err
 	}
 	body := map[string]any{
-		"userid":  dingUserID,
+		"userid":   dingUserID,
 		"language": "zh_CN",
 	}
 	buf, _ := json.Marshal(body)

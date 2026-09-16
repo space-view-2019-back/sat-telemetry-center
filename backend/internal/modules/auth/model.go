@@ -4,17 +4,20 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"time"
 )
 
 // LoginLog 登录日志。
 type LoginLog struct {
-	UserID     *int64 `db:"user_id"`
-	Username   string `db:"username"`
-	LoginType  string `db:"login_type"` // password / dingtalk / guest
-	Status     int    `db:"status"`     // 1 成功 0 失败
-	FailReason string `db:"fail_reason"`
-	IP         string `db:"ip"`
-	UserAgent  string `db:"user_agent"`
+	ID         int64     `db:"id"`
+	UserID     *int64    `db:"user_id"`
+	Username   string    `db:"username"`
+	LoginType  string    `db:"login_type"` // password / dingtalk / guest
+	Status     int       `db:"status"`     // 1 成功 0 失败
+	FailReason string    `db:"fail_reason"`
+	IP         string    `db:"ip"`
+	UserAgent  string    `db:"user_agent"`
+	LoginAt    time.Time `db:"login_at"`
 }
 
 // LoginType 枚举。

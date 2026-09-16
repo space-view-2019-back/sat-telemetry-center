@@ -10,7 +10,7 @@ ALTER TABLE users
 
 -- ============== 2. departments 部门表 ==============
 CREATE TABLE IF NOT EXISTS departments (
-    id                   BIGSERIAL PRIMARY KEY,
+    id                   BIGINT PRIMARY KEY,      -- 雪花 ID（snowflake），由应用层生成
     ding_dept_id         BIGINT      NOT NULL,
     name                 VARCHAR(255) NOT NULL,
     parent_ding_dept_id  BIGINT      NOT NULL DEFAULT 0,
@@ -46,7 +46,7 @@ END$$;
 
 -- ============== 3. user_departments 用户-部门关联 ==============
 CREATE TABLE IF NOT EXISTS user_departments (
-    id             BIGSERIAL PRIMARY KEY,
+    id             BIGINT PRIMARY KEY,            -- 雪花 ID（snowflake），由应用层生成
     user_id        BIGINT      NOT NULL REFERENCES users (id) ON DELETE CASCADE,
     department_id  BIGINT      NOT NULL REFERENCES departments (id) ON DELETE CASCADE,
     is_leader      BOOLEAN     NOT NULL DEFAULT FALSE,
@@ -63,7 +63,7 @@ CREATE INDEX IF NOT EXISTS user_departments_dept_idx
 
 -- ============== 4. dingtalk_sync_logs 同步日志 ==============
 CREATE TABLE IF NOT EXISTS dingtalk_sync_logs (
-    id                  BIGSERIAL PRIMARY KEY,
+    id                  BIGINT PRIMARY KEY,        -- 雪花 ID（snowflake），由应用层生成
     sync_type           VARCHAR(16)  NOT NULL,
     status              VARCHAR(16)  NOT NULL,
     start_at            TIMESTAMPTZ  NOT NULL,

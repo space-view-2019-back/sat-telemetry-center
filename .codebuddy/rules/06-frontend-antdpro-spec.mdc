@@ -1,0 +1,46 @@
+---
+description: 前端 React + Ant Design Pro v6 开发规范
+alwaysApply: false
+glob: ["frontend/src/**/*.ts","frontend/src/**/*.tsx","frontend/config/**"]
+---
+# 前端开发规范
+## 1.技术栈
+React19 + TypeScript + Umi Max4 + Ant Design6 + ProComponents v3
+
+## 2.模块目录标准
+frontend/src/modules/{module}/
+api.ts / types.ts / store.ts / routes.tsx
+pages/ 页面组件；components/模块内部组件
+约束：
+api.ts 仅调用platform通用request层；
+components仅限本模块使用，不对外暴露；
+通用公共组件放入shared，禁止模块间直接引用对方components。
+
+## 3.组件规范
+强制使用函数组件 + Hooks；禁止类组件。
+开启TypeScript strict模式；尽量避免any，特殊场景必须注释说明。
+
+## 4.组件选型强制标准
+布局：ProLayout + PageContainer
+列表页面：ProTable
+查询条件：ProTable内置查询/QueryFilter
+新增编辑弹窗：ModalForm / DrawerForm
+详情展示：ProDescriptions
+禁止自行实现侧边栏、顶部导航，统一使用框架布局。
+
+## 5.样式规范
+全局主题使用Ant Design Token配置；
+禁止大规模覆盖组件默认样式；优先使用Flex、Space内置布局组件；
+禁止同时混用Tailwind与Ant Design样式。
+
+## 6.权限规范
+权限定义：frontend/src/access.ts
+路由权限配置在config/routes.ts
+前端权限仅控制UI展示；**不能作为数据安全屏障**。
+
+## 7.请求规范
+禁止组件内直接调用axios/fetch；所有请求统一封装到模块api.ts。
+
+## 8.交互约束
+删除、取消任务、发布规则、导出遥测等敏感操作，必须增加二次确认弹窗。
+接口异常统一全局错误提示，不要每个页面重复处理。

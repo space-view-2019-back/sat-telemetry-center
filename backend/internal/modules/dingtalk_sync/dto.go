@@ -3,12 +3,15 @@ package dingtalk_sync
 import "time"
 
 // DepartmentResp 部门响应。
+//
+// 所有 ID 字段直接以 string 形式返回，从数据库 int64 转 string 一律通过 strconv.FormatInt，
+// 完全绕开 JSON 序列化层（无论是 int64 数字还是 int64+",string"）的任何潜在精度问题。
 type DepartmentResp struct {
-	ID               int64     `json:"id"`
-	DingDeptID       int64     `json:"ding_dept_id"`
+	ID               string    `json:"id"`
+	DingDeptID       string    `json:"ding_dept_id"`
 	Name             string    `json:"name"`
-	ParentDingDeptID int64     `json:"parent_ding_dept_id"`
-	ParentID         *int64    `json:"parent_id"`
+	ParentDingDeptID string    `json:"parent_ding_dept_id"`
+	ParentID         *string   `json:"parent_id,omitempty"`
 	Level            int       `json:"level"`
 	OrderNum         int       `json:"order_num"`
 	Status           int       `json:"status"`
@@ -18,7 +21,7 @@ type DepartmentResp struct {
 
 // SyncLogResp 同步日志响应。
 type SyncLogResp struct {
-	ID                int64      `json:"id"`
+	ID                string     `json:"id"`
 	SyncType          string     `json:"sync_type"`
 	Status            string     `json:"status"`
 	StartAt           time.Time  `json:"start_at"`

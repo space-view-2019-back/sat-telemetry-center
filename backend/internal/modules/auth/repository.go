@@ -4,10 +4,12 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/jmoiron/sqlx"
 
+	"sat-telemetry-eval/backend/internal/platform/snowflake"
 	apperrors "sat-telemetry-eval/backend/internal/shared/errors"
 )
 
@@ -124,11 +126,135 @@ func (r *Repository) FindByPhone(ctx context.Context, phone string) (*UserAuthRo
 
 // InsertLoginLog 写入登录日志。
 func (r *Repository) InsertLoginLog(ctx context.Context, log *LoginLog) error {
+	id := snowflake.Next()
 	_, err := r.db.ExecContext(ctx,
-		`INSERT INTO login_logs (user_id, username, login_type, status, fail_reason, ip, user_agent, login_at)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, NOW())`,
+		`INSERT INTO login_logs (id, user_id, username, login_type, status, fail_reason, ip, user_agent, login_at)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW())`,
+		id,
 		log.UserID, log.Username, log.LoginType, log.Status, log.FailReason, log.IP, log.UserAgent)
 	return err
+}
+
+// ListLoginLogsFilter 登录日志查询条件。
+//
+// 约定：
+//   - 所有字段可空；空值表示不过滤；
+//   - From / To 按 login_at 闭区间；任一为空时该侧不限制。
+type ListLoginLogsFilter struct {
+	Username  string    // 模糊匹配 username
+	LoginType string    // password / dingtalk / guest（精确）
+	Status    *int      // 1 成功 / 0 失败
+	From      time.Time // login_at >= From
+	To        time.Time // login_at <= To
+	Page      int
+	PageSize  int
+}
+
+// ListLoginLogs 分页查询登录日志（按 login_at 倒序）。
+func (r *Repository) ListLoginLogs(ctx context.Context, f ListLoginLogsFilter) ([]LoginLog, int64, error) {
+	if f.Page <= 0 {
+		f.Page = 1
+	}
+	if f.PageSize <= 0 {
+		f.PageSize = 20
+	}
+	if f.PageSize > 200 {
+		f.PageSize = 200
+	}
+
+	whereSQL, args := buildLoginLogWhere(f)
+	offset := (f.Page - 1) * f.PageSize
+
+	listSQL := `SELECT id, user_id, COALESCE(username,'') AS username, login_type, status,
+	                  COALESCE(fail_reason,'') AS fail_reason,
+	                  COALESCE(ip,'') AS ip, COALESCE(user_agent,'') AS user_agent,
+	                  login_at
+	             FROM login_logs ` + whereSQL + `
+	         ORDER BY login_at DESC
+	            LIMIT $` + intToStr(len(args)+1) + ` OFFSET $` + intToStr(len(args)+2)
+
+	listArgs := append(append([]interface{}{}, args...), f.PageSize, offset)
+
+	var rows []LoginLog
+	if err := r.db.SelectContext(ctx, &rows, listSQL, listArgs...); err != nil {
+		return nil, 0, err
+	}
+
+	var total int64
+	countSQL := `SELECT COUNT(1) FROM login_logs ` + whereSQL
+	if err := r.db.GetContext(ctx, &total, countSQL, args...); err != nil {
+		return nil, 0, err
+	}
+	return rows, total, nil
+}
+
+// buildLoginLogWhere 构造 WHERE 子句与绑定参数。
+// 返回的 SQL 不含 WHERE 关键字，便于直接拼到 " ... WHERE " 后。
+func buildLoginLogWhere(f ListLoginLogsFilter) (string, []interface{}) {
+	conds := []string{"1=1"}
+	args := []interface{}{}
+	idx := 1
+
+	if f.Username != "" {
+		conds = append(conds, "username ILIKE $"+intToStr(idx))
+		args = append(args, "%"+f.Username+"%")
+		idx++
+	}
+	if f.LoginType != "" {
+		conds = append(conds, "login_type = $"+intToStr(idx))
+		args = append(args, f.LoginType)
+		idx++
+	}
+	if f.Status != nil {
+		conds = append(conds, "status = $"+intToStr(idx))
+		args = append(args, *f.Status)
+		idx++
+	}
+	if !f.From.IsZero() {
+		conds = append(conds, "login_at >= $"+intToStr(idx))
+		args = append(args, f.From)
+		idx++
+	}
+	if !f.To.IsZero() {
+		conds = append(conds, "login_at <= $"+intToStr(idx))
+		args = append(args, f.To)
+		idx++
+	}
+	if len(conds) == 0 {
+		return "", args
+	}
+	sql := ""
+	for i, c := range conds {
+		if i == 0 {
+			sql += " WHERE " + c
+		} else {
+			sql += " AND " + c
+		}
+	}
+	return sql, args
+}
+
+// intToStr 把 int 转 string（避免引入 strconv 到小工具里）。
+func intToStr(n int) string {
+	if n == 0 {
+		return "0"
+	}
+	neg := n < 0
+	if neg {
+		n = -n
+	}
+	var buf [20]byte
+	i := len(buf)
+	for n > 0 {
+		i--
+		buf[i] = byte('0' + n%10)
+		n /= 10
+	}
+	if neg {
+		i--
+		buf[i] = '-'
+	}
+	return string(buf[i:])
 }
 
 // UpdateLastLogin 更新最近登录时间和 IP。
@@ -141,21 +267,23 @@ func (r *Repository) UpdateLastLogin(ctx context.Context, id int64, ip string) e
 
 // UpsertByDingID 首次钉钉登录创建用户；存在则刷新钉钉信息。
 func (r *Repository) UpsertByDingID(ctx context.Context, dingID, username, nickname, avatar string) (int64, int64, string, error) {
-	var id, ver int64
+	id := snowflake.Next()
+	var rid, ver int64
 	var role string
 	err := r.db.QueryRowxContext(ctx,
-		`INSERT INTO users (username, role, ding_id, avatar, status, created_at, updated_at)
-		 VALUES ($1, 'user', $2, $3, 1, NOW(), NOW())
+		`INSERT INTO users (id, username, role, ding_id, avatar, status, created_at, updated_at)
+		 VALUES ($1, $2, 'user', $3, $4, 1, NOW(), NOW())
 		 ON CONFLICT (ding_id) DO UPDATE
 		    SET avatar = COALESCE(EXCLUDED.avatar, users.avatar),
 		        updated_at = NOW()
 		 RETURNING id, token_version, role`,
+		id,
 		username, dingID, avatar,
-	).Scan(&id, &ver, &role)
+	).Scan(&rid, &ver, &role)
 	if err != nil {
-		return 0, 0, "", err
+		return 0, 0, "", fmt.Errorf("[table=users conflict=ding_id ding_id=%s] %w", dingID, err)
 	}
-	return id, ver, role, nil
+	return rid, ver, role, nil
 }
 
 // =============================================================

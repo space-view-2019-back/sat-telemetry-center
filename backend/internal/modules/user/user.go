@@ -3,6 +3,7 @@ package user
 
 import (
 	"database/sql"
+	"encoding/json"
 	"time"
 )
 
@@ -37,14 +38,16 @@ type User struct {
 
 // UserSummary 列表精简字段。
 type UserSummary struct {
-	ID        int64     `db:"id"`
-	Username  string    `db:"username"`
-	Email     string    `db:"email"`
-	Phone     string    `db:"phone"`
-	RealName  string    `db:"real_name"`
-	Avatar    string    `db:"avatar"`
-	DingID    string    `db:"ding_id"`
-	Role      Role      `db:"role"`
-	Status    int       `db:"status"`
-	CreatedAt time.Time `db:"created_at"`
+	ID          int64           `db:"id"`
+	Username    string          `db:"username"`
+	Email       string          `db:"email"`
+	Phone       string          `db:"phone"`
+	RealName    string          `db:"real_name"`
+	Avatar      string          `db:"avatar"`
+	DingID      string          `db:"ding_id"`
+	Role        Role            `db:"role"`
+	Status      int             `db:"status"`
+	CreatedAt   time.Time       `db:"created_at"`
+	// 所属部门列表（json_agg 输出，由 service 解析为 DepartmentRef 切片后暴露给前端）。
+	Departments json.RawMessage `db:"departments"`
 }

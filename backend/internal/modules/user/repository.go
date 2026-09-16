@@ -4,11 +4,13 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/jmoiron/sqlx"
 
+	"sat-telemetry-eval/backend/internal/platform/snowflake"
 	apperrors "sat-telemetry-eval/backend/internal/shared/errors"
 )
 
@@ -24,22 +26,24 @@ func NewRepository(db *sqlx.DB) *Repository {
 
 // Create 插入用户。
 func (r *Repository) Create(ctx context.Context, u *User) (int64, error) {
-	var id int64
+	id := snowflake.Next()
+	var rid int64
 	err := r.db.QueryRowxContext(ctx,
-		`INSERT INTO users (username, password_hash, email, phone, real_name, avatar, ding_id, role, status, created_at, updated_at)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NOW(), NOW())
+		`INSERT INTO users (id, username, password_hash, email, phone, real_name, avatar, ding_id, role, status, created_at, updated_at)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NOW(), NOW())
 		 RETURNING id`,
+		id,
 		u.Username, u.PasswordHash,
 		u.Email, u.Phone, u.RealName, u.Avatar, u.DingID,
 		u.Role, u.Status,
-	).Scan(&id)
+	).Scan(&rid)
 	if err != nil {
 		if isUniqueViolation(err) {
 			return 0, apperrors.New(apperrors.CodeConflict, "用户名或手机号已存在")
 		}
 		return 0, err
 	}
-	return id, nil
+	return rid, nil
 }
 
 // Get 取详情。
@@ -68,49 +72,126 @@ func (r *Repository) List(ctx context.Context, q ListUsersReq) ([]UserSummary, i
 	}
 	offset := (page - 1) * pageSize
 
-	where := []string{"deleted_at IS NULL"}
+	// 部门过滤：递归取该部门及其所有后代部门的 id 集合。
+	// PG 要求 WITH 子句必须出现在顶层 SELECT 之前，所以 dept_tree 提到主查询外层。
+	// 修复：之前用了一个未定义的 "_anchor" 占位 CTE，导致整条 SQL 报
+	//   "pq: 语法错误 在 \"SELECT\" 或附近的"
+	// 改为：始终生成 WITH 子句（即使没启用部门过滤也保留为占位，避免分叉逻辑）。
+	// 但更简单：只在启用时生成 CTE，下方 SQL 引用它时配合 EXIST 守卫。
+	//
+	// 关键约束：参数下标（$1/$2/...）必须与 args 顺序一致。
+	// 启用 dept：$1 = dept id (CTE 锚点 + EXISTS 关联)
+	// 不启用 dept：$1/$2/$3... 直接对应 keyword/status/role/page/page_size
 	args := []any{}
-	idx := 1
+	hasDept := false
+	var deptID int64
+	if q.DeptID != nil && strings.TrimSpace(*q.DeptID) != "" {
+		if v, err := strconv.ParseInt(strings.TrimSpace(*q.DeptID), 10, 64); err == nil {
+			deptID = v
+			hasDept = true
+		}
+		// 解析失败：静默忽略（视为无部门过滤），不阻塞列表查询。
+	}
+
+	// ===== 拼装 SQL =====
+	var withClause, fromWhere string
+	if hasDept {
+		args = append(args, deptID)
+		withClause = `WITH RECURSIVE dept_tree AS (
+		    SELECT id FROM departments WHERE id = $1 AND deleted_at IS NULL
+		    UNION ALL
+		    SELECT d.id FROM departments d
+		      JOIN dept_tree t ON d.parent_id = t.id
+		     WHERE d.deleted_at IS NULL
+		)`
+		fromWhere = ` FROM users u
+		 WHERE u.deleted_at IS NULL
+		   AND EXISTS (
+		       SELECT 1 FROM user_departments ud
+		        WHERE ud.user_id = u.id
+		          AND ud.department_id IN (SELECT id FROM dept_tree)
+		   )`
+	} else {
+		withClause = ``
+		fromWhere = ` FROM users u
+		 WHERE u.deleted_at IS NULL`
+	}
+
+	// 剩余过滤条件（keyword/status/role）。参数从 $1（或 $2）开始按顺序绑定。
+	// 关键：pageSize/offset 不在这里 append，而是放在 listSQL 拼好之后追加，
+	// 这样 listBaseSQL（用于计数）的 args 不会多余参数。
+	extraWhere := []string{}
+	paramIdx := 1
+	if hasDept {
+		paramIdx = 2 // $1 已被 dept 占用
+	}
 	if strings.TrimSpace(q.Keyword) != "" {
-		where = append(where, "(username ILIKE $"+itoa(idx)+" OR real_name ILIKE $"+itoa(idx)+" OR phone ILIKE $"+itoa(idx)+")")
+		extraWhere = append(extraWhere,
+			"(u.username ILIKE $"+itoa(paramIdx)+
+				" OR u.real_name ILIKE $"+itoa(paramIdx)+
+				" OR u.phone ILIKE $"+itoa(paramIdx)+")")
 		args = append(args, "%"+q.Keyword+"%")
-		idx++
+		paramIdx++
 	}
 	if q.Status != nil {
-		where = append(where, "status = $"+itoa(idx))
+		extraWhere = append(extraWhere, "u.status = $"+itoa(paramIdx))
 		args = append(args, *q.Status)
-		idx++
+		paramIdx++
 	}
 	if q.Role != "" {
-		where = append(where, "role = $"+itoa(idx))
+		extraWhere = append(extraWhere, "u.role = $"+itoa(paramIdx))
 		args = append(args, q.Role)
-		idx++
+		paramIdx++
 	}
-	clause := strings.Join(where, " AND ")
+	limitIdx := paramIdx
+	offsetIdx := paramIdx + 1
+	// 注意：pageSize/offset 在 listSQL 拼好之后才追加（见下方）。
 
-	// 总数
+	// 列表 SQL：CTE + 主查询（含部门 json_agg）。
+	listSQL := withClause + `
+		SELECT u.id, u.username,
+		       COALESCE(u.email,'')    AS email,
+		       COALESCE(u.phone,'')    AS phone,
+		       COALESCE(u.real_name,'') AS real_name,
+		       COALESCE(u.avatar,'')   AS avatar,
+		       COALESCE(u.ding_id,'')  AS ding_id,
+		       u.role, u.status, u.created_at,
+		       COALESCE(
+		           (SELECT json_agg(json_build_object(
+		                'id', d.id, 'name', d.name, 'ding_dept_id', d.ding_dept_id
+		            ) ORDER BY d.order_num, d.name)
+		              FROM user_departments ud
+		              JOIN departments d ON d.id = ud.department_id
+		             WHERE ud.user_id = u.id AND d.deleted_at IS NULL),
+		           '[]'::json
+		       ) AS departments` +
+		fromWhere
+	if len(extraWhere) > 0 {
+		listSQL += " AND " + strings.Join(extraWhere, " AND ")
+	}
+
+	// 关键修复：listBaseSQL 不带 LIMIT/OFFSET/ORDER BY，用于全量计数。
+	// 之前把 listSQL（含 LIMIT 10）直接当子查询套 COUNT(1)，导致 total 数的是当前页行数。
+	listBaseSQL := listSQL
+
+	// 列表 SQL 追加 ORDER BY + LIMIT + OFFSET。
+	listSQL += " ORDER BY u.id DESC LIMIT $" + itoa(limitIdx) + " OFFSET $" + itoa(offsetIdx)
+
+	// args 分两份：
+	//   - countArgs：只含过滤参数（不含 pageSize/offset），用于 listBaseSQL 计数
+	//   - listArgs：countArgs 追加 pageSize + offset，用于 listSQL 分页查询
+	countArgs := append([]any{}, args...)
+	listArgs := append(countArgs, pageSize, offset)
+
+	// 计数走 listBaseSQL（不带分页），保证 total 是过滤后的全量行数。
+	countSQL := `SELECT COUNT(1) FROM (` + listBaseSQL + `) AS sub`
 	var total int64
-	if err := r.db.GetContext(ctx, &total,
-		"SELECT COUNT(1) FROM users WHERE "+clause, args...); err != nil {
+	if err := r.db.GetContext(ctx, &total, countSQL, countArgs...); err != nil {
 		return nil, 0, err
 	}
 
-	// 数据
-	listSQL := `SELECT id, username,
-	                   COALESCE(email,'')    AS email,
-	                   COALESCE(phone,'')    AS phone,
-	                   COALESCE(real_name,'') AS real_name,
-	                   COALESCE(avatar,'')   AS avatar,
-	                   COALESCE(ding_id,'')  AS ding_id,
-	                   role, status, created_at
-	              FROM users
-	             WHERE ` + clause + `
-	          ORDER BY id DESC
-	             LIMIT $` + itoa(idx) + ` OFFSET $` + itoa(idx+1)
-	args = append(args, pageSize, offset)
-
 	rows := []UserSummary{}
-	if err := r.db.SelectContext(ctx, &rows, listSQL, args...); err != nil {
+	if err := r.db.SelectContext(ctx, &rows, listSQL, listArgs...); err != nil {
 		return nil, 0, err
 	}
 	return rows, total, nil

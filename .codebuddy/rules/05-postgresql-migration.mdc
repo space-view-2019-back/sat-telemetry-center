@@ -12,7 +12,7 @@ glob: ["backend/internal/platform/migrations/postgresql/**","backend/**/*model.g
 
 ## 2.表结构标准
 基础字段：
-id bigserial primary key
+id bigserial primary key （必须使用雪花ID）
 created_at timestamp not null default now()
 updated_at timestamp not null default now()
 需软删除增加 deleted_at timestamp

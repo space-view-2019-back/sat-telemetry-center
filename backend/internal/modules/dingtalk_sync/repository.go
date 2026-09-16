@@ -4,11 +4,14 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
 	"github.com/jmoiron/sqlx"
+	"github.com/lib/pq"
 
+	"sat-telemetry-eval/backend/internal/platform/snowflake"
 	apperrors "sat-telemetry-eval/backend/internal/shared/errors"
 )
 
@@ -44,6 +47,46 @@ func (r *Repository) Unlock(ctx context.Context) error {
 // =============================================================
 // 部门
 // =============================================================
+
+// HasAnyActiveDepartment 至少存在一条 active 部门。
+//
+// 用于启动时判断本地组织架构是否已经初始化过；如果尚未初始化则在首次启动时
+// 自动触发一次同步（见 Scheduler.loop / app.Run）。
+func (r *Repository) HasAnyActiveDepartment(ctx context.Context) (bool, error) {
+	var n int
+	err := r.db.GetContext(ctx, &n,
+		`SELECT COUNT(1) FROM departments WHERE deleted_at IS NULL AND status = $1`,
+		DepartmentActive)
+	if err != nil {
+		return false, err
+	}
+	return n > 0, nil
+}
+
+// IsOrgFullySynced 判断本地组织架构是否已经完全同步过。
+//
+// 判定条件：同时存在至少一条 active 部门，且至少存在一个用户记录了 last_sync_time
+// （即钉钉同步产生的用户）。仅当两个条件都满足才返回 true，避免上一次同步失败
+// 但部门已部分写入时误判为「已初始化」而跳过补跑。
+//
+// 返回 (true, nil) 表示完全同步；返回 (false, nil) 表示需要首次/补跑同步。
+func (r *Repository) IsOrgFullySynced(ctx context.Context) (bool, error) {
+	var deptN int
+	if err := r.db.GetContext(ctx, &deptN,
+		`SELECT COUNT(1) FROM departments WHERE deleted_at IS NULL AND status = $1`,
+		DepartmentActive); err != nil {
+		return false, err
+	}
+	if deptN == 0 {
+		return false, nil
+	}
+	var userN int
+	if err := r.db.GetContext(ctx, &userN,
+		`SELECT COUNT(1) FROM users WHERE last_sync_time IS NOT NULL`); err != nil {
+		return false, err
+	}
+	return userN > 0, nil
+}
 
 // ListAllDepartments 拉取全部部门（包含已停用），按 ding_dept_id 升序。
 func (r *Repository) ListAllDepartments(ctx context.Context) ([]Department, error) {
@@ -91,31 +134,32 @@ func (r *Repository) GetDepartmentByDingID(ctx context.Context, dingID int64) (*
 // UpsertDepartment 按 ding_dept_id upsert，并维护 parent_id / level / order_num / status。
 func (r *Repository) UpsertDepartment(ctx context.Context, dingID, parentDingID int64, name string, order int, parentID *int64, level int) (int64, error) {
 	var id int64
+	newID := snowflake.Next()
 	if parentID == nil {
 		err := r.db.QueryRowxContext(ctx,
-			`INSERT INTO departments (ding_dept_id, name, parent_ding_dept_id, parent_id, level, order_num, status, created_at, updated_at)
-			 VALUES ($1, $2, $3, NULL, $4, $5, 1, NOW(), NOW())
-			 ON CONFLICT (ding_dept_id) WHERE ding_dept_id IS NOT NULL DO UPDATE
+			`INSERT INTO departments (id, ding_dept_id, name, parent_ding_dept_id, parent_id, level, order_num, status, created_at, updated_at)
+			 VALUES ($1, $2, $3, $4, NULL, $5, $6, 1, NOW(), NOW())
+			 ON CONFLICT (ding_dept_id) DO UPDATE
 			    SET name = EXCLUDED.name,
 			        parent_ding_dept_id = EXCLUDED.parent_ding_dept_id,
-			        parent_id = NULLIF(EXCLUDED.parent_ding_dept_id, 0) IS NULL OR (SELECT id FROM departments d2 WHERE d2.ding_dept_id = EXCLUDED.parent_ding_dept_id AND d2.deleted_at IS NULL) IS NULL
+			        parent_id = CASE WHEN NULLIF(EXCLUDED.parent_ding_dept_id, 0) IS NULL OR (SELECT id FROM departments d2 WHERE d2.ding_dept_id = EXCLUDED.parent_ding_dept_id AND d2.deleted_at IS NULL) IS NULL
 			            THEN NULL ELSE (SELECT id FROM departments d2 WHERE d2.ding_dept_id = EXCLUDED.parent_ding_dept_id AND d2.deleted_at IS NULL) END,
 			        level = EXCLUDED.level,
 			        order_num = EXCLUDED.order_num,
 			        status = 1,
 			        updated_at = NOW()
 			 RETURNING id`,
-			dingID, name, parentDingID, level, order,
+			newID, dingID, name, parentDingID, level, order,
 		).Scan(&id)
 		if err != nil {
-			return 0, err
+			return 0, fmt.Errorf("[table=departments conflict=ding_dept_id ding_id=%d] %w", dingID, err)
 		}
 		return id, nil
 	}
 	err := r.db.QueryRowxContext(ctx,
-		`INSERT INTO departments (ding_dept_id, name, parent_ding_dept_id, parent_id, level, order_num, status, created_at, updated_at)
-		 VALUES ($1, $2, $3, $4, $5, $6, 1, NOW(), NOW())
-		 ON CONFLICT (ding_dept_id) WHERE ding_dept_id IS NOT NULL DO UPDATE
+		`INSERT INTO departments (id, ding_dept_id, name, parent_ding_dept_id, parent_id, level, order_num, status, created_at, updated_at)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, 1, NOW(), NOW())
+		 ON CONFLICT (ding_dept_id) DO UPDATE
 		    SET name = EXCLUDED.name,
 		        parent_ding_dept_id = EXCLUDED.parent_ding_dept_id,
 		        parent_id = EXCLUDED.parent_id,
@@ -124,10 +168,10 @@ func (r *Repository) UpsertDepartment(ctx context.Context, dingID, parentDingID 
 		        status = 1,
 		        updated_at = NOW()
 		 RETURNING id`,
-		dingID, name, parentDingID, *parentID, level, order,
+		newID, dingID, name, parentDingID, *parentID, level, order,
 	).Scan(&id)
 	if err != nil {
-		return 0, err
+		return 0, fmt.Errorf("[table=departments conflict=ding_dept_id ding_id=%d] %w", dingID, err)
 	}
 	return id, nil
 }
@@ -147,7 +191,7 @@ func (r *Repository) DeactivateMissingDepartments(ctx context.Context, keepDingI
 	res, err := r.db.ExecContext(ctx,
 		`UPDATE departments SET status = 0, updated_at = NOW()
 		   WHERE deleted_at IS NULL AND status = 1
-		     AND NOT (ding_dept_id = ANY($1::bigint[]))`, keepDingIDs)
+		     AND NOT (ding_dept_id = ANY($1::bigint[]))`, pq.Array(keepDingIDs))
 	if err != nil {
 		return 0, err
 	}
@@ -163,7 +207,7 @@ func (r *Repository) ReactivateDepartments(ctx context.Context, keepDingIDs []in
 	_, err := r.db.ExecContext(ctx,
 		`UPDATE departments SET status = 1, updated_at = NOW()
 		   WHERE deleted_at IS NULL AND status = 0
-		     AND ding_dept_id = ANY($1::bigint[])`, keepDingIDs)
+		     AND ding_dept_id = ANY($1::bigint[])`, pq.Array(keepDingIDs))
 	return err
 }
 
@@ -202,11 +246,11 @@ func (r *Repository) ReplaceUserDepartments(ctx context.Context, userID int64, d
 	}
 	for _, did := range departmentIDs {
 		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO user_departments (user_id, department_id, is_leader, created_at, updated_at)
-			 VALUES ($1, $2, FALSE, NOW(), NOW())
+			`INSERT INTO user_departments (id, user_id, department_id, is_leader, created_at, updated_at)
+			 VALUES ($1, $2, $3, FALSE, NOW(), NOW())
 			 ON CONFLICT (user_id, department_id) DO UPDATE SET updated_at = NOW()`,
-			userID, did); err != nil {
-			return err
+			snowflake.Next(), userID, did); err != nil {
+			return fmt.Errorf("[table=user_departments conflict=(user_id,department_id) user_id=%d dept_id=%d] %w", userID, did, err)
 		}
 	}
 	return tx.Commit()
@@ -247,19 +291,20 @@ func (r *Repository) UpsertUserByDingInfo(ctx context.Context, dingID, mobile, r
 		return 0, false, err
 	}
 	// 未命中，创建
-	var newID int64
+	newID := snowflake.Next()
+	var rid int64
 	if err := r.db.QueryRowxContext(ctx,
-		`INSERT INTO users (username, password_hash, phone, real_name, avatar, ding_id, role, status, last_sync_time, created_at, updated_at)
-		 VALUES ($1, NULLIF($2,''), $1, NULLIF($3,''), NULLIF($4,''), NULLIF($5,''), 'user', 1, NOW(), NOW(), NOW())
+		`INSERT INTO users (id, username, password_hash, phone, real_name, avatar, ding_id, role, status, last_sync_time, created_at, updated_at)
+		 VALUES ($1, $2, NULLIF($3,''), $2, NULLIF($4,''), NULLIF($5,''), NULLIF($6,''), 'user', 1, NOW(), NOW(), NOW())
 		 RETURNING id`,
-		mobile, passwordHash, realName, avatar, dingID,
-	).Scan(&newID); err != nil {
+		newID, mobile, passwordHash, realName, avatar, dingID,
+	).Scan(&rid); err != nil {
 		if isUniqueViolation(err) {
 			return 0, false, apperrors.New(apperrors.CodeConflict, "用户名或手机号已存在")
 		}
 		return 0, false, err
 	}
-	return newID, true, nil
+	return rid, true, nil
 }
 
 // DeactivateUsersNotIn 软停用本批次未出现的活跃用户（跳过 guest 角色），并吊销 token_version。
@@ -281,7 +326,7 @@ func (r *Repository) DeactivateUsersNotIn(ctx context.Context, keepUserIDs []int
 		`UPDATE users SET status = 0, updated_at = $1
 		   WHERE deleted_at IS NULL AND status = 1
 		     AND role NOT IN ('admin','guest')
-		     AND NOT (id = ANY($2::bigint[]))`, now, keepUserIDs)
+		     AND NOT (id = ANY($2::bigint[]))`, now, pq.Array(keepUserIDs))
 	if err != nil {
 		return 0, err
 	}
@@ -295,13 +340,14 @@ func (r *Repository) DeactivateUsersNotIn(ctx context.Context, keepUserIDs []int
 
 // CreateRunningLog 创建一条 running 日志并返回 ID。
 func (r *Repository) CreateRunningLog(ctx context.Context, syncType string) (int64, error) {
-	var id int64
+	id := snowflake.Next()
+	var rid int64
 	err := r.db.QueryRowxContext(ctx,
-		`INSERT INTO dingtalk_sync_logs (sync_type, status, start_at, created_at)
-		 VALUES ($1, 'running', NOW(), NOW())
-		 RETURNING id`, syncType,
-	).Scan(&id)
-	return id, err
+		`INSERT INTO dingtalk_sync_logs (id, sync_type, status, start_at, created_at)
+		 VALUES ($1, $2, 'running', NOW(), NOW())
+		 RETURNING id`, id, syncType,
+	).Scan(&rid)
+	return rid, err
 }
 
 // IncrementLog 累加统计字段（线程不安全，由 service 层加锁保证顺序）。
@@ -350,6 +396,7 @@ func (r *Repository) IncrementLog(ctx context.Context, logID int64, fn func(*Syn
 		return nil
 	}
 	q := "UPDATE dingtalk_sync_logs SET " + strings.Join(sets, ", ") + " WHERE id = $1"
+	fmt.Printf("[DEBUG-IncLog] logID=%d q=%s args=%v\n", logID, q, args)
 	_, err := r.db.ExecContext(ctx, q, args...)
 	return err
 }
@@ -433,6 +480,24 @@ func (r *Repository) LastSuccessLog(ctx context.Context) (*SyncLog, error) {
 		        error_message, details, created_at
 		   FROM dingtalk_sync_logs
 		  WHERE status = 'success'
+		  ORDER BY id DESC LIMIT 1`); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return &row, nil
+}
+
+// LastLog 取最近一条日志（任何状态）。
+func (r *Repository) LastLog(ctx context.Context) (*SyncLog, error) {
+	var row SyncLog
+	if err := r.db.GetContext(ctx, &row,
+		`SELECT id, sync_type, status, start_at, end_at,
+		        total_departments, synced_departments, failed_departments,
+		        total_users, synced_users, failed_users, deactivated_users,
+		        error_message, details, created_at
+		   FROM dingtalk_sync_logs
 		  ORDER BY id DESC LIMIT 1`); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, nil

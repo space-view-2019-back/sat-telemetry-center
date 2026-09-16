@@ -3,7 +3,7 @@
 --   psql -h 10.67.206.150 -U postgres -d sat_telemetry_center -f migrations/001_init.sql
 
 CREATE TABLE IF NOT EXISTS users (
-    id            BIGSERIAL PRIMARY KEY,
+    id            BIGINT PRIMARY KEY,           -- 雪花 ID（snowflake），由应用层生成
     username      VARCHAR(64)  NOT NULL,
     password_hash VARCHAR(255) NOT NULL DEFAULT '',
     role          VARCHAR(16)  NOT NULL DEFAULT 'user',

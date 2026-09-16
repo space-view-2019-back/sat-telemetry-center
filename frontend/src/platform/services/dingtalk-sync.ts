@@ -10,7 +10,7 @@ export async function listDepartments(params?: { include_inactive?: boolean }): 
 }
 
 /** 用户部门列表 */
-export async function listUserDepartments(userId: number): Promise<API.DepartmentListResp> {
+export async function listUserDepartments(userId: string | number): Promise<API.DepartmentListResp> {
   return request<API.DepartmentListResp>({
     url: `/api/v1/dingtalk-sync/users/${userId}/departments`,
     method: 'GET',

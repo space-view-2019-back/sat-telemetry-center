@@ -4,6 +4,8 @@ export interface ListUsersParams {
   keyword?: string;
   status?: 0 | 1;
   role?: string;
+  /** 部门过滤：仅返回属于该部门（含子部门）的用户。雪花 ID 走字符串避免前端 number 精度丢失。 */
+  dept_id?: string;
   page?: number;
   page_size?: number;
 }
@@ -18,7 +20,7 @@ export async function listUsers(params: ListUsersParams): Promise<API.PageResp<A
 }
 
 /** 详情 */
-export async function getUser(id: number): Promise<API.UserDetail> {
+export async function getUser(id: string | number): Promise<API.UserDetail> {
   return request<API.UserDetail>({ url: `/api/v1/users/${id}`, method: 'GET' });
 }
 
@@ -44,22 +46,22 @@ export interface UpdateUserBody {
 }
 
 /** 更新基础信息 */
-export async function updateUser(id: number, body: UpdateUserBody): Promise<void> {
+export async function updateUser(id: string | number, body: UpdateUserBody): Promise<void> {
   await request<unknown>({ url: `/api/v1/users/${id}`, method: 'PUT', data: body });
 }
 
 /** 切换状态 */
-export async function changeUserStatus(id: number, status: 0 | 1): Promise<void> {
+export async function changeUserStatus(id: string | number, status: 0 | 1): Promise<void> {
   await request<unknown>({ url: `/api/v1/users/${id}/status`, method: 'PATCH', data: { status } });
 }
 
 /** 软删 */
-export async function deleteUser(id: number): Promise<void> {
+export async function deleteUser(id: string | number): Promise<void> {
   await request<unknown>({ url: `/api/v1/users/${id}`, method: 'DELETE' });
 }
 
 /** 重置密码 */
-export async function resetPassword(id: number, new_password: string): Promise<void> {
+export async function resetPassword(id: string | number, new_password: string): Promise<void> {
   await request<unknown>({
     url: `/api/v1/users/${id}/reset-password`,
     method: 'POST',
@@ -68,7 +70,7 @@ export async function resetPassword(id: number, new_password: string): Promise<v
 }
 
 /** 按当前手机号同步钉钉 */
-export async function syncUserDing(id: number): Promise<API.SyncDingResp> {
+export async function syncUserDing(id: string | number): Promise<API.SyncDingResp> {
   return request<API.SyncDingResp>({
     url: `/api/v1/users/${id}/sync-dinginfo`,
     method: 'POST',
@@ -76,7 +78,7 @@ export async function syncUserDing(id: number): Promise<API.SyncDingResp> {
 }
 
 /** 修改手机号 */
-export async function changeUserPhone(id: number, phone: string): Promise<API.SyncDingResp> {
+export async function changeUserPhone(id: string | number, phone: string): Promise<API.SyncDingResp> {
   return request<API.SyncDingResp>({
     url: `/api/v1/users/${id}/phone`,
     method: 'PATCH',

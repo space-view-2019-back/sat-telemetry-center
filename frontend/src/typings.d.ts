@@ -1,3 +1,4 @@
+/// <reference types="react" />
 declare namespace API {
   /** 后端统一响应体 */
   interface Response<T> {
@@ -16,7 +17,8 @@ declare namespace API {
 
   /** 列表中的用户精简信息 */
   interface UserListItem {
-    id: number;
+    // 后端使用 snowflake int64，wire 上序列化为字符串以避免 JS number 精度丢失
+    id: string;
     username: string;
     email?: string;
     phone?: string;
@@ -26,11 +28,14 @@ declare namespace API {
     role: 'admin' | 'user' | 'guest';
     status: 0 | 1;
     created_at: number;
+    /** 所属部门列表（一个人可能属于多个部门） */
+    departments?: DepartmentRef[];
   }
 
   /** 用户详情 */
   interface UserDetail {
-    id: number;
+    // 后端使用 snowflake int64，wire 上序列化为字符串以避免 JS number 精度丢失
+    id: string;
     username: string;
     email?: string;
     phone?: string;
@@ -91,16 +96,23 @@ declare namespace API {
 
   /** 部门 */
   interface Department {
-    id: number;
-    ding_dept_id: number;
+    id: string;
+    ding_dept_id: string;
     name: string;
-    parent_ding_dept_id: number;
-    parent_id?: number | null;
+    parent_ding_dept_id: string;
+    parent_id?: string | null;
     level: number;
     order_num: number;
     status: 0 | 1;
     created_at: string;
     updated_at: string;
+  }
+
+  /** 部门精简引用（嵌套在用户列表中） */
+  interface DepartmentRef {
+    id: string;
+    name: string;
+    ding_dept_id: string;
   }
 
   /** 部门列表响应 */
@@ -142,4 +154,114 @@ declare namespace API {
     page?: number;
     page_size?: number;
   }
+
+  // ============= 判读中心 =============
+
+  interface Satellite {
+    id: string;
+    satelliteName: string;
+    satelliteCode: string;
+    source: number;
+    packageCount: number;
+    paramCount: number;
+    createAt: string;
+  }
+
+  interface SatelliteListResp {
+    total: number;
+    page: number;
+    page_size: number;
+    list: Satellite[];
+  }
+
+  interface TelemetryPackage {
+    id: string;
+    satelliteId: string;
+    satelliteCode: string;
+    packageName: string;
+    packageCode: string;
+    source: number;
+    paramCount: number;
+    createAt: string;
+    updateAt: string;
+  }
+
+  interface PackageListResp {
+    total: number;
+    page: number;
+    page_size: number;
+    list: TelemetryPackage[];
+  }
+
+  interface TelemetryParam {
+    id: string;
+    satelliteId: string;
+    packageId: string;
+    paraName: string;
+    paraCode: string;
+    paraType: number;
+    procId: number;
+    procDesc: string;
+    source: number;
+    createAt: string;
+    updateAt: string;
+  }
+
+  interface ParamListResp {
+    total: number;
+    page: number;
+    page_size: number;
+    list: TelemetryParam[];
+  }
+
+  interface SatelliteSyncLog {
+    id: string;
+    requestId?: string;
+    status: 'running' | 'success' | 'partial' | 'failed';
+    totalSatellites: number;
+    syncSatellites: number;
+    failedSatellites: number;
+    totalPackages: number;
+    syncPackages: number;
+    failedPackages: number;
+    totalParams: number;
+    syncParams: number;
+    failedParams: number;
+    errorMessage?: string;
+    startAt: string;
+    endAt?: string | null;
+    durationMs?: number;
+    createdAt: string;
+  }
+
+  interface SatelliteSyncLogListResp {
+    total: number;
+    page: number;
+    page_size: number;
+    list: SatelliteSyncLog[];
+  }
+
+  interface SatelliteSyncLogDetailResp extends SatelliteSyncLog {
+    requestPayload: string;
+    resultSummary: string;
+  }
+}
+
+// =============================================================
+// umi 4 全局运行时类型增强
+// 这些变量由 umi 运行时注入；umijs/max 的 ESM 构建未导出类型，
+// 因此在此显式声明，供源代码以 import 形式或全局方式访问。
+// =============================================================
+declare module '@umijs/max' {
+  // 运行时注入的 history 实例（基于 history@5）
+  export const history: {
+    push: (path: string | { pathname: string; search?: string; query?: Record<string, unknown> }) => void;
+    replace: (path: string | { pathname: string; search?: string; query?: Record<string, unknown> }) => void;
+    go: (n: number) => void;
+    goBack: () => void;
+    location: { pathname: string; search: string; query: Record<string, unknown> };
+    listen: (cb: (loc: { pathname: string }) => void) => () => void;
+  };
+
+  export const Outlet: React.FC;
 }

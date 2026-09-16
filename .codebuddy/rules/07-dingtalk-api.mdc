@@ -1,0 +1,51 @@
+---
+description: 
+alwaysApply: false
+enabled: true
+updatedAt: 2026-07-31T08:26:54.816Z
+provider: 
+---
+
+# Go 钉钉 API 调用开发规范
+
+## 1. 强制使用指定 SDK
+
+所有钉钉相关能力统一使用：
+
+```text
+open-dingtalk/dingtalk-stream-sdk-go
+```
+
+包括消息推送、事件订阅、Stream 连接、机器人回调、身份校验、签名验证等。
+
+## 2. 开发前必须查文档
+
+编写或修改钉钉相关代码前，必须先执行：
+
+```text
+/find-docs open-dingtalk/dingtalk-stream-sdk-go  + 具体的业务
+```
+
+不得因为仓库现有代码使用裸 HTTP 而跳过该步骤。
+
+## 3. 禁止行为
+
+禁止：
+
+* 手动调用钉钉原生 HTTP API；
+* 自行封装钉钉 Client；
+* 引入其他钉钉 Go SDK；
+* 自行处理 AccessToken、签名、回调校验或 Stream 连接；
+* 以“现有代码已经是裸 HTTP”为理由继续沿用该实现。
+
+## 4. SDK 不支持时
+
+如果指定 SDK 暂不支持所需能力，应提交 Issue 或说明阻塞原因，不允许临时改用裸 HTTP。
+
+如果当前环境无法执行 `/find-docs`，必须明确说明工具不可用，并停止新增钉钉 API 调用。
+
+## 5. 代码组织
+
+钉钉相关代码统一放在独立的 `dingtalk` 包中。
+
+业务层不得直接出现钉钉接口地址、AccessToken、签名逻辑或原始请求参数。

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -154,6 +155,11 @@ func (s *Service) ListLogs(ctx context.Context, q ListLogsReq) (*ListLogsResp, e
 	}, nil
 }
 
+// LastLog 取最近一条同步日志（不区分状态）。
+func (s *Service) LastLog(ctx context.Context) (*SyncLog, error) {
+	return s.repo.LastLog(ctx)
+}
+
 // Status 同步状态。
 func (s *Service) Status(ctx context.Context) (*SyncStatusResp, error) {
 	running, err := s.repo.IsAnyRunning(ctx)
@@ -171,6 +177,18 @@ func (s *Service) Status(ctx context.Context) (*SyncStatusResp, error) {
 		resp.LastSyncStatus = last.Status
 	}
 	return resp, nil
+}
+
+// IsOrgInitialized 判断本地组织架构是否已经初始化过（用于启动去重）。
+//
+// 判定规则：departments 与 users 均已从钉钉成功同步（参考 IsOrgFullySynced）。
+// 这样可以避免「上轮同步失败但部门已部分写入」导致下次启动误判为已初始化。
+// 返回 (true, nil) 表示已经初始化；返回 (false, nil) 表示尚未初始化（首次部署）。
+func (s *Service) IsOrgInitialized(ctx context.Context) (bool, error) {
+	if s.repo == nil {
+		return false, nil
+	}
+	return s.repo.IsOrgFullySynced(ctx)
 }
 
 // =============================================================
@@ -295,6 +313,7 @@ func (s *Service) syncDepartmentsInternal(ctx context.Context, logID int64, st *
 		return err
 	}
 	// 第一次 upsert：先按顺序入；第二次循环再做层级补齐（处理父部门后到的情形）
+	var firstDeptErr error
 	for _, d := range dingDepts {
 		if _, err := s.upsertOneDept(ctx, d); err != nil {
 			st.failedDepartments++
@@ -303,6 +322,9 @@ func (s *Service) syncDepartmentsInternal(ctx context.Context, logID int64, st *
 				s2.FailedDepartments = &n
 			}); err2 != nil {
 				return err2
+			}
+			if firstDeptErr == nil {
+				firstDeptErr = err
 			}
 			continue
 		}
@@ -328,6 +350,9 @@ func (s *Service) syncDepartmentsInternal(ctx context.Context, logID int64, st *
 		if _, err := s.repo.DeactivateMissingDepartments(ctx, keep); err != nil {
 			return err
 		}
+	}
+	if firstDeptErr != nil {
+		return firstDeptErr
 	}
 	return nil
 }
@@ -498,10 +523,16 @@ func (s *Service) deactivateInactiveInternal(ctx context.Context, logID int64, s
 	if st.processedUsers == nil {
 		return nil
 	}
-	// 简化：直接返回空集，让所有非 admin/guest 用户被停用。
-	// 这是「已成功完成本批次同步且本批次未出现」的安全语义。
-	// 若需要保留某用户，可后续在 user_departments 中绑定。
-	n, err := s.repo.DeactivateUsersNotIn(ctx, nil)
+	// 把本批次成功处理过的 userID 列表传下去；DeactivateUsersNotIn 会把"不在列表中"的
+	// 非 admin/guest 活跃用户停用。如果传 nil/空，会把所有 user 停用（这之前是 bug，
+	// 导致了同步后所有 user.status 变成 0，无法登录 / 右上角显示 403 禁用）。
+	keep := make([]int64, 0, len(st.processedUsers))
+	for idStr := range st.processedUsers {
+		if id, err := strconv.ParseInt(idStr, 10, 64); err == nil {
+			keep = append(keep, id)
+		}
+	}
+	n, err := s.repo.DeactivateUsersNotIn(ctx, keep)
 	if err != nil {
 		return err
 	}
@@ -551,10 +582,10 @@ func validSyncStatus(s string) bool {
 
 func toDepartmentResp(d *Department) DepartmentResp {
 	r := DepartmentResp{
-		ID:               d.ID,
-		DingDeptID:       d.DingDeptID,
+		ID:               strconv.FormatInt(d.ID, 10),
+		DingDeptID:       strconv.FormatInt(d.DingDeptID, 10),
 		Name:             d.Name,
-		ParentDingDeptID: d.ParentDingDeptID,
+		ParentDingDeptID: strconv.FormatInt(d.ParentDingDeptID, 10),
 		Level:            d.Level,
 		OrderNum:         d.OrderNum,
 		Status:           d.Status,
@@ -562,7 +593,7 @@ func toDepartmentResp(d *Department) DepartmentResp {
 		UpdatedAt:        d.UpdatedAt,
 	}
 	if d.ParentID.Valid {
-		v := d.ParentID.Int64
+		v := strconv.FormatInt(d.ParentID.Int64, 10)
 		r.ParentID = &v
 	}
 	return r
@@ -570,7 +601,7 @@ func toDepartmentResp(d *Department) DepartmentResp {
 
 func toSyncLogResp(s *SyncLog) SyncLogResp {
 	r := SyncLogResp{
-		ID:                s.ID,
+		ID:                strconv.FormatInt(s.ID, 10),
 		SyncType:          s.SyncType,
 		Status:            s.Status,
 		StartAt:           s.StartAt,

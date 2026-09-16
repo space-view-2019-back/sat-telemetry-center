@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>参数分类结果</title>
+<style>
+body { font-family: "Segoe UI", "Microsoft YaHei", sans-serif; margin: 20px; }
+table { border-collapse: collapse; width: 90%; margin: 20px auto; box-shadow: 0 2px 8px rgba(0,0,0,0.1); }
+th, td { border: 1px solid #ddd; padding: 10px 14px; text-align: left; word-break: break-all; }
+th { background-color: #4CAF50; color: white; }
+caption { font-size: 24px; font-weight: bold; margin: 20px 0; color: #333; }
+tr:nth-child(even) { background-color: #f2f2f2; }
+</style>
+</head>
+<body>
+<table>
+<caption>【数值类】 (3个)</caption>
+<tr><th>参数代号</th><th>参数名称</th><th>处理方法</th><th>处理描述</th></tr>
+<tr><td>N001</td><td>温度传感器1</td><td>82-直读</td><td></td></tr>
+<tr><td>N002</td><td>电压值</td><td>82-直读</td><td></td></tr>
+<tr><td>N003</td><td>电流值</td><td>70-浮点</td><td></td></tr>
+</table>
+<table>
+<caption>【状态类（二元状态）】 (1个)</caption>
+<tr><th>参数代号</th><th>参数名称</th><th>处理方法</th><th>处理描述</th></tr>
+<tr><td>S003</td><td>电源状态</td><td>77-描述</td><td>开启|关闭</td></tr>
+</table>
+<table>
+<caption>【状态类（健康状态）】 (2个)</caption>
+<tr><th>参数代号</th><th>参数名称</th><th>处理方法</th><th>处理描述</th></tr>
+<tr><td>S001</td><td>设备状态</td><td>77-描述</td><td>正常|故障|待机</td></tr>
+<tr><td>S002</td><td>系统健康状态</td><td>77-描述</td><td>健康|不健康</td></tr>
+</table>
+<table>
+<caption>【内存类】 (1个)</caption>
+<tr><th>参数代号</th><th>参数名称</th><th>处理方法</th><th>处理描述</th></tr>
+<tr><td>M001</td><td>内存使用率</td><td>82-直读</td><td></td></tr>
+</table>
+<table>
+<caption>【时间类】 (2个)</caption>
+<tr><th>参数代号</th><th>参数名称</th><th>处理方法</th><th>处理描述</th></tr>
+<tr><td>T001</td><td>星上时间秒值</td><td>82-直读</td><td></td></tr>
+<tr><td>T002</td><td>任务计时</td><td>82-直读</td><td></td></tr>
+</table>
+<table>
+<caption>【计数类（错误计数）】 (2个)</caption>
+<tr><th>参数代号</th><th>参数名称</th><th>处理方法</th><th>处理描述</th></tr>
+<tr><td>C001</td><td>错误计数</td><td>82-直读</td><td></td></tr>
+<tr><td>C002</td><td>通信异常次数</td><td>82-直读</td><td></td></tr>
+</table>
+<table>
+<caption>【系统类】 (1个)</caption>
+<tr><th>参数代号</th><th>参数名称</th><th>处理方法</th><th>处理描述</th></tr>
+<tr><td>V001</td><td>软件版本号</td><td>82-直读</td><td></td></tr>
+</table>
+<table>
+<caption>【无用类】 (1个)</caption>
+<tr><th>参数代号</th><th>参数名称</th><th>处理方法</th><th>处理描述</th></tr>
+<tr><td>R001</td><td>预留参数1</td><td>82-直读</td><td></td></tr>
+</table>
+</body></html>

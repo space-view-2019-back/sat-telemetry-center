@@ -16,9 +16,17 @@ instance.interceptors.request.use((config) => {
 instance.interceptors.response.use(
   (resp) => resp,
   (err) => {
-    if (err?.response?.status === 401) {
+    const status = err?.response?.status;
+    if (status === 401) {
       localStorage.removeItem('sat_token');
       // 不强制跳转；具体业务页面自行处理
+    }
+    // 把后端业务码 message 提到 err.message，便于前端 catch 时 message.error 显示真实原因。
+    if (status && status >= 400 && err?.response?.data) {
+      const body = err.response.data as { code?: number; message?: string };
+      if (body && body.message) {
+        err.message = body.message;
+      }
     }
     return Promise.reject(err);
   },

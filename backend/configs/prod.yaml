@@ -10,6 +10,7 @@ datasources:
     name: "${POSTGRES_DB}"
     max_open_conns: 50
     max_idle_conns: 10
+    auto_migrate: true
   telemetry:
     url: "${TDENGINE_URL}"
     user: "${TDENGINE_USER}"
@@ -22,7 +23,7 @@ redis:
 
 jwt:
   secret: "${JWT_SECRET}"
-  expire_in_minutes: 1440
+  expire_in_minutes: 43200  # 30 天
 
 auth:
   dingtalk:

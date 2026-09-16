@@ -6,16 +6,19 @@ datasources:
     host: 10.67.206.150
     port: 5432
     user: postgres
-    password: postgres
+    password: "123456"
     name: sat_telemetry_center
     sslmode: disable
     max_open_conns: 20
     max_idle_conns: 5
+    # 启动时自动执行 migrations/*.sql（建表/加字段）。生产环境建议部署完成后改为 false。
+    auto_migrate: true
   # 时序库：卫星遥测原始数据查询
+  # TDengine 3.x 默认 REST 端口 6041（taosd 自带）；若部署了 taosAdapter 才用 6030。
   telemetry:
     driver: tdengine
     host: 10.67.206.150
-    port: 6030
+    port: 6041
     user: root
     password: "SpaceView2019@TD"
     db: space_fusion_satellite
@@ -23,16 +26,16 @@ datasources:
 
 # Redis（单实例）
 redis:
-  host: 127.0.0.1
+  host: 10.67.206.150
   port: 6379
-  password: "qxsjcloud"
-  db: 0
+  password: qxsjcloud
+  db: 9
 
 # JWT
 jwt:
   secret: change-me-in-production
   issuer: sat-telemetry-eval
-  expire_in_minutes: 720
+  expire_in_minutes: 43200  # 30 天
 
 # 第三方登录
 auth:
@@ -54,9 +57,38 @@ auth:
     app_key: "dingdvybe7yf9crstz7c"
     app_secret: "p1EMToxBpDQ8u5DgDQKa1uvOPDQ9vnQZZsA9D9PS6ztxvdLXEl0vSrmF11vFVvHx"
     corp_id: "ding04fe3fbe9375715235c2f4657eb6378f"
-    redirect: "http://localhost:8000/auth/dingtalk/callback"
+    redirect: "http://127.0.0.1:8000/auth/dingtalk/callback"
+    # 企业根部门 ID。钉钉 v2 部门接口只返回下一级，没有接口能一次拿全整棵树，
+    # 必须从根开始客户端 BFS。该企业根部门 ID 为 93998580（公司领导）。
+    # 缺省或 <=0 时 fallback 到 1。
+    root_dept_id: 1
+    # 服务启动后是否自动触发一次钉钉组织架构同步（部门+用户），用于首次部署把钉钉数据落到本地。
+    # 日常运维建议设为 false，避免每次重启都拉一次钉钉。首次部署完成后关闭。
+    # 已同步过（departments 表非空）时会自动跳过，不重复拉取。
+    auto_sync_on_start: false
+    # 自动同步周期（小时）。<=0 表示关闭。仅在 sync_cron 为空时生效（兼容旧配置）。
+    sync_interval_hours: 2
+    # 自动同步的 cron 表达式（5 字段：分 时 日 月 周）。默认 "0 3 * * *" 即每天凌晨 03:00。
+    # 时间基准：服务器本地时区（time.Local）。空字符串表示不启用定时调度。
+    # 其它示例：
+    #   "0 */6 * * *"   每 6 小时整点
+    #   "30 2 * * 0"    每周日 02:30
+    sync_cron: "0 3 * * *"
 
 app:
   name: sat-telemetry-eval
   env: dev
   port: 8001
+
+# 遥测数据智能分析服务（Python FastAPI，独立进程）
+# 主路由 + 两个具体端点（参数分类 / 异常检测）分开配置，便于日后扩展。
+# 调用链：后端 Interpretation 模块代理前端 → 此服务 → 返回结果 → 后端再写回 PG。
+analysis_hub:
+  # 主路由：Python AI 服务 base URL，与 API 文档一致。
+  base_url: "http://127.0.0.1:8002"
+  # 参数分类端点（完整路径 = base_url + path）
+  classify_path: "/analysis-hub/params/classify"
+  # 异常检测端点（完整路径 = base_url + path）
+  anomaly_path: "/analysis-hub/anomaly/analyze"
+  # 单次请求超时（秒）。AI 服务可能要几秒到几十秒，默认 60s。
+  timeout_seconds: 60

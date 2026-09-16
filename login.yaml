@@ -1,0 +1,30 @@
+- generic [ref=e5]:
+  - heading "Sat Telemetry Eval" [level=3] [ref=e6]
+  - generic [ref=e7]: 卫星遥测数据评估系统
+  - generic [ref=e8]:
+    - generic [ref=e10]:
+      - generic "用户名" [ref=e12]: "* 用户名"
+      - textbox "* 用户名" [ref=e16]:
+        - /placeholder: 3-50 位字母数字 _ . -
+    - generic [ref=e18]:
+      - generic "密码" [ref=e20]: "* 密码"
+      - generic [ref=e24]:
+        - textbox "* 密码" [ref=e25]:
+          - /placeholder: 6-50 位
+        - img "eye-invisible" [ref=e27] [cursor=pointer]
+    - generic [ref=e32]:
+      - generic "图形验证码" [ref=e34]: "* 图形验证码"
+      - generic [ref=e38]:
+        - textbox "不区分大小写" [ref=e40]
+        - img "captcha" [ref=e42] [cursor=pointer]
+    - button "登 录" [ref=e43] [cursor=pointer]
+  - separator [ref=e45]:
+    - generic [ref=e46]: 其他登录方式
+  - generic [ref=e47]:
+    - button "钉钉登录" [ref=e48] [cursor=pointer]:
+      - img "dingtalk" [ref=e50]
+    - button "游客登录" [ref=e53] [cursor=pointer]:
+      - img "user-add" [ref=e55]
+  - separator [ref=e58]:
+    - generic [ref=e59]: 提示
+  - text: 首次使用请联系管理员开通账号。登录失败会自动刷新验证码。

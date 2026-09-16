@@ -63,10 +63,42 @@ func (c *Client) Close() error {
 }
 
 // Column 是 TDengine 返回的列描述。
+//
+// 3.x REST 响应中 column_meta 是三元组数组：[[列名, 类型, 长度], ...]
+// 为了兼容历史 2.x 的对象结构（{name,type,length}），这里同时支持两种格式：
+//   - 数组：UnmarshalJSON 把 [3]any 转成 (Name, Type, Len)
+//   - 对象：直接走 struct tag
 type Column struct {
 	Name string `json:"name"`
 	Type string `json:"type"`
 	Len  int    `json:"length"`
+}
+
+// UnmarshalJSON 兼容 3.x 三元组数组与 2.x 对象两种形态。
+func (c *Column) UnmarshalJSON(data []byte) error {
+	// 试数组形态：[name, type, length]
+	var arr [3]any
+	if err := json.Unmarshal(data, &arr); err == nil && len(arr) == 3 {
+		c.Name, _ = arr[0].(string)
+		c.Type, _ = arr[1].(string)
+		switch v := arr[2].(type) {
+		case float64:
+			c.Len = int(v)
+		case int:
+			c.Len = v
+		case int64:
+			c.Len = int(v)
+		}
+		return nil
+	}
+	// 退回到对象形态
+	type alias Column
+	var a alias
+	if err := json.Unmarshal(data, &a); err != nil {
+		return err
+	}
+	*c = Column(a)
+	return nil
 }
 
 // Result 是 TDengine SQL 响应。
@@ -132,8 +164,8 @@ func (c *Client) QueryRows(ctx context.Context, db, sql string) ([]map[string]an
 		return nil, err
 	}
 	cols := make([]string, len(r.ColumnMeta))
-	for i, c := range r.ColumnMeta {
-		cols[i] = c.Name
+	for i, col := range r.ColumnMeta {
+		cols[i] = col.Name
 	}
 	out := make([]map[string]any, 0, len(r.Data))
 	for _, row := range r.Data {

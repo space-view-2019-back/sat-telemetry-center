@@ -12,10 +12,22 @@ import (
 // Client 是 redis.Client 的别名。
 type Client = redis.Client
 
+// PasswordSupplier 可选密码源；nil 表示无密码。
+type PasswordSupplier interface {
+	Password() string
+}
+
 // Open 创建 Redis 客户端并执行 PING 校验。
-func Open(cfg interface{ Addr() string }) (*Client, error) {
+func Open(cfg interface{ Addr() string }, pwd ...string) (*Client, error) {
+	password := ""
+	if len(pwd) > 0 {
+		password = pwd[0]
+	} else if ps, ok := cfg.(PasswordSupplier); ok {
+		password = ps.Password()
+	}
 	c := redis.NewClient(&redis.Options{
 		Addr:        cfg.Addr(),
+		Password:    password,
 		DialTimeout: 5 * time.Second,
 	})
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

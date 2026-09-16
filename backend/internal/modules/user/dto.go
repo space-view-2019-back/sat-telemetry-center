@@ -38,44 +38,57 @@ type ChangePhoneReq struct {
 }
 
 // ListUsersReq 列表请求。
+//
+// DeptID 接收字符串形式的雪花 ID，避免查询参数 int64 在大数时被 JS / 浏览器
+// 截断导致精度丢失。repository 内 ParseInt 解析。
 type ListUsersReq struct {
-	Keyword  string `form:"keyword"`
-	Status   *int   `form:"status"`
-	Role     string `form:"role"`
-	Page     int    `form:"page"`
-	PageSize int    `form:"page_size"`
+	Keyword  string  `form:"keyword"`
+	Status   *int    `form:"status"`
+	Role     string  `form:"role"`
+	DeptID   *string `form:"dept_id"` // 字符串形式雪花 ID
+	Page     int     `form:"page"`
+	PageSize int     `form:"page_size"`
 }
 
 // UserResp 用户详情返回。
 type UserResp struct {
-	ID           int64     `json:"id"`
-	Username     string    `json:"username"`
-	Email        string    `json:"email,omitempty"`
-	Phone        string    `json:"phone,omitempty"`
-	RealName     string    `json:"real_name,omitempty"`
-	Avatar       string    `json:"avatar,omitempty"`
-	DingID       string    `json:"ding_id,omitempty"`
-	Role         string    `json:"role"`
-	Status       int       `json:"status"`
-	TokenVersion int64     `json:"-"`
+	ID           string     `json:"id"`
+	Username     string     `json:"username"`
+	Email        string     `json:"email,omitempty"`
+	Phone        string     `json:"phone,omitempty"`
+	RealName     string     `json:"real_name,omitempty"`
+	Avatar       string     `json:"avatar,omitempty"`
+	DingID       string     `json:"ding_id,omitempty"`
+	Role         string     `json:"role"`
+	Status       int        `json:"status"`
+	TokenVersion int64      `json:"-"`
 	LastLoginAt  *time.Time `json:"last_login_at,omitempty"`
-	LastLoginIP  string    `json:"last_login_ip,omitempty"`
-	CreatedAt    time.Time `json:"created_at"`
-	UpdatedAt    time.Time `json:"updated_at"`
+	LastLoginIP  string     `json:"last_login_ip,omitempty"`
+	CreatedAt    time.Time  `json:"created_at"`
+	UpdatedAt    time.Time  `json:"updated_at"`
 }
 
 // UserListItemResp 列表精简项。
 type UserListItemResp struct {
-	ID        int64     `json:"id"`
-	Username  string    `json:"username"`
-	Email     string    `json:"email,omitempty"`
-	Phone     string    `json:"phone,omitempty"`
-	RealName  string    `json:"real_name,omitempty"`
-	Avatar    string    `json:"avatar,omitempty"`
-	DingID    string    `json:"ding_id,omitempty"`
-	Role      string    `json:"role"`
-	Status    int       `json:"status"`
-	CreatedAt time.Time `json:"created_at"`
+	ID          string          `json:"id"`
+	Username    string          `json:"username"`
+	Email       string          `json:"email,omitempty"`
+	Phone       string          `json:"phone,omitempty"`
+	RealName    string          `json:"real_name,omitempty"`
+	Avatar      string          `json:"avatar,omitempty"`
+	DingID      string          `json:"ding_id,omitempty"`
+	Role        string          `json:"role"`
+	Status      int             `json:"status"`
+	CreatedAt   time.Time       `json:"created_at"`
+	// 所属部门精简信息（id/name/ding_dept_id）；一个人可能属于多个部门。
+	Departments []DepartmentRef `json:"departments"`
+}
+
+// DepartmentRef 部门精简引用（用于嵌套在用户列表中）。
+type DepartmentRef struct {
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	DingDeptID string `json:"ding_dept_id"`
 }
 
 // PageResp 通用分页响应。
