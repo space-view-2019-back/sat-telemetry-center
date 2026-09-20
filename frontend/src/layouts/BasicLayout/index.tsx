@@ -111,6 +111,37 @@ const routeMenu: RouteMenuItem[] = [
   },
 ];
 
+/**
+ * 由当前 pathname 反查应高亮的菜单项 path。
+ *
+ * 必要性：菜单项 path 是 `/fault-disposal`，而编辑器路由是 `/fault-disposal/:id`。
+ * 直接用 pathname 做 selectedKeys 会导致进入编辑器后左侧菜单失去选中态。
+ * 这里取「pathname 相等或以 `<path>/` 开头」的最长匹配项（最长匹配避免
+ * `/judge` 这类父级分组抢占子项高亮）。
+ */
+function resolveSelectedKey(items: RouteMenuItem[], pathname: string): string {
+  let matched = pathname;
+  let bestLength = -1;
+  const walk = (list: RouteMenuItem[]) => {
+    list.forEach((item) => {
+      if (item.children && item.children.length > 0) {
+        walk(item.children);
+        return;
+      }
+      const path = item.path;
+      if (!path) return;
+      if (pathname === path || pathname.startsWith(`${path}/`)) {
+        if (path.length > bestLength) {
+          bestLength = path.length;
+          matched = path;
+        }
+      }
+    });
+  };
+  walk(items);
+  return matched;
+}
+
 /** 递归过滤 access：节点 access 不通过则整枝丢弃；父节点无 path，仅做分组。 */
 function filterMenuByAccess(
   items: RouteMenuItem[],
@@ -217,7 +248,7 @@ const BasicLayout: React.FC = () => {
         // 用 menuProps.onClick 接管点击，调用 umi 的 history.push，
         // 并把菜单的 selectedKeys 同步到当前 pathname，让 ProLayout 渲染选中态。
         menuProps={{
-          selectedKeys: [pathname],
+          selectedKeys: [resolveSelectedKey(filterMenuByAccess(routeMenu, access), pathname)],
           onClick: ({ key }) => {
             // 父级分组（系统配置等）没有 path，key 不是 path，不跳转。
             // 子项 key 是 path，umimax 的 history.push 会触发 Outlet 重渲染。

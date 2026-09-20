@@ -6,7 +6,16 @@
  * 组件通过 useFaultDisposal() 消费；所有变更走这里，禁止各自维护重复状态。
  */
 
-import React, { createContext, useCallback, useContext, useMemo, useRef, useState } from 'react';
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import { message } from 'antd';
 import type {
   CommandFlowNode,
   FaultInfo,
@@ -18,14 +27,20 @@ import type {
   RawStep,
 } from './types';
 import {
+  AI_IMPORTED_GROUP,
   createConditionConfig,
   createConditionConfigFromParsed,
-  createMonitorConditionConfigFromLegacy,
   registerImportedCommandName,
   splitCommandDisplayName,
+  type SignalChoice,
 } from './conditionModel';
-
-export const FAULT_ROOT_ID = 'fault_1';
+import { FAULT_ROOT_ID } from './flowModel';
+import {
+  getSatelliteTree,
+  listInstructionGroups,
+  listInstructions,
+  listSatellites,
+} from '@/platform/services/interpretation';
 
 export interface LibraryMeta {
   sourceFileName: string;
@@ -35,12 +50,57 @@ export interface LibraryMeta {
   warnings: string[];
 }
 
+/**
+ * 目标卫星下拉选项。
+ *
+ * - `value` 取 b_satellite.satellite_code，写入 FaultInfo.satelliteCode；
+ * - `id` 取 b_satellite.id，用于拉取该卫星的「遥测包 → 遥测参数」树。
+ */
+export interface SatelliteOption {
+  value: string;
+  label: string;
+  id: string;
+}
+
+/** 指令（来自 b_instruction）。 */
+export interface InstructionOption {
+  id: string;
+  /** 指令名称（b_instruction.ins_name）。 */
+  name: string;
+  /** 指令代号（b_instruction.ins_code）。 */
+  code: string;
+  /** 展示名 `${代号}_${名称}`，与 FlowNode.commandName 的既有格式保持一致。 */
+  displayName: string;
+}
+
+/** 指令组（来自 b_instruction_group，含其下指令）。 */
+export interface InstructionGroupOption {
+  id: string;
+  /** 指令组名称（b_instruction_group.ins_group_name），写入 FlowNode.commandGroup。 */
+  name: string;
+  /** 指令组编码（b_instruction_group.ins_group_code）。 */
+  code: string;
+  instructions: InstructionOption[];
+}
+
 interface FaultDisposalContextValue {
   /* 故障基础信息 */
   fault: FaultInfo;
   updateFault: (patch: Partial<FaultInfo>) => void;
   setFaultType: (type: 'E' | 'G') => void;
   setFaultSeq: (seq: string) => void;
+
+  /* 目标卫星 + 遥测参数目录（判读条件参数下拉的数据源） */
+  satellites: SatelliteOption[];
+  satellitesLoading: boolean;
+  /** 当前目标卫星下可选遥测参数（code = para_code，path = 包名/代号_名称）。 */
+  parameterCatalog: SignalChoice[];
+  parameterLoading: boolean;
+  setSatelliteCode: (code: string) => void;
+
+  /* 指令库（指令节点下拉的数据源） */
+  instructionGroups: InstructionGroupOption[];
+  instructionsLoading: boolean;
 
   /* 流程 */
   nodes: FlowNode[];
@@ -102,6 +162,8 @@ export const DEFAULT_FAULT: FaultInfo = {
   faultType: 'E',
   faultSeq: '1',
   faultNo: 'E001',
+  // 目标卫星：新增时为空。必须先选择卫星，才能加载该卫星的遥测参数目录供条件树选择。
+  satelliteCode: '',
   faultName: '示例故障',
   faultLevel: 'Ⅰ级',
   subSystem: '综合电子分系统',
@@ -115,8 +177,15 @@ export const DEFAULT_FAULT: FaultInfo = {
   riskAnalysis: '处置过程无已识别次生风险。',
 };
 
-/** 初始流程：与参考产物一致（一个判读分支 + 一条指令配置）。 */
-function createInitialNodes(): FlowNode[] {
+/**
+ * 初始流程结构（一个判读分支 + 一条指令配置），仅保留**结构**用于新增场景。
+ *
+ * 注意：判读条件与遥测监视条件都是空条件树，指令组与指令信息也为空。
+ * 原实现内置的示例参数（TM02_遥测参数2 / AD001 等）与示例指令并不存在于
+ * b_param / b_instruction 中，会让发布校验失败，已随硬编码清理一并移除；
+ * 参数由用户在选定目标卫星后从参数目录中选择。
+ */
+export function createInitialNodes(): FlowNode[] {
   return [
     { id: FAULT_ROOT_ID, type: 'fault', name: DEFAULT_FAULT.faultName, number: DEFAULT_FAULT.faultNo },
     {
@@ -131,24 +200,41 @@ function createInitialNodes(): FlowNode[] {
       id: 'cmd_1',
       type: 'command',
       parentId: 'judge_1',
-      commandGroup: '指令组A',
-      commandName: 'D3_授时模式设置指令',
-      commandCode: 'D3',
+      commandGroup: '',
+      commandGroupName: '',
+      commandName: '',
+      commandCode: '',
       commandParams: '',
       commandRemarks: '',
-      // 参考产物初始值：遥测监视参数 TM02_遥测参数2，在范围内 10~20。
-      monitorConditionConfig: createMonitorConditionConfigFromLegacy([
-        { telemetry: 'TM02_遥测参数2', formula: '在范围内', value: '10~20' },
-      ]),
+      monitorConditionConfig: createConditionConfig(),
     },
   ];
 }
 
 const FaultDisposalContext = createContext<FaultDisposalContextValue | null>(null);
 
-export const FaultDisposalProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [fault, setFault] = useState<FaultInfo>(DEFAULT_FAULT);
-  const [rawNodes, setRawNodes] = useState<FlowNode[]>(() => createInitialNodes());
+export interface FaultDisposalProviderProps {
+  children: React.ReactNode;
+  /** 初始故障基础信息；缺省为示例数据（新增场景）。 */
+  initialFault?: FaultInfo;
+  /** 初始流程节点；缺省为示例流程（新增场景）。 */
+  initialNodes?: FlowNode[];
+}
+
+/**
+ * 故障处置配置全局状态 Provider。
+ *
+ * initialFault / initialNodes 只在**首次挂载**时生效（useState 惰性初值）。
+ * 编辑器按路由 id 加载数据时，必须在数据就绪后再挂载本 Provider（或通过 key 强制重挂载），
+ * 否则异步回填的初始值会被忽略 —— 见 FaultDisposalConfig.tsx 的 loading 门控。
+ */
+export const FaultDisposalProvider: React.FC<FaultDisposalProviderProps> = ({
+  children,
+  initialFault,
+  initialNodes,
+}) => {
+  const [fault, setFault] = useState<FaultInfo>(() => initialFault ?? DEFAULT_FAULT);
+  const [rawNodes, setRawNodes] = useState<FlowNode[]>(() => initialNodes ?? createInitialNodes());
   const [selectedId, setSelectedId] = useState<string>(FAULT_ROOT_ID);
   const [propertyPanelOpen, setPropertyPanelOpen] = useState(true);
   const [pan, setPanState] = useState({ x: 80, y: 60 });
@@ -164,6 +250,16 @@ export const FaultDisposalProvider: React.FC<{ children: React.ReactNode }> = ({
     warnings: [],
   });
   const [selectedLibraryId, setSelectedLibraryId] = useState<string | null>(null);
+
+  /* 目标卫星 + 遥测参数目录 */
+  const [satellites, setSatellites] = useState<SatelliteOption[]>([]);
+  const [satellitesLoading, setSatellitesLoading] = useState(false);
+  const [parameterCatalog, setParameterCatalog] = useState<SignalChoice[]>([]);
+  const [parameterLoading, setParameterLoading] = useState(false);
+
+  /* 指令库 */
+  const [instructionGroups, setInstructionGroups] = useState<InstructionGroupOption[]>([]);
+  const [instructionsLoading, setInstructionsLoading] = useState(false);
 
   const nextIdRef = useRef(100);
   const genId = useCallback((prefix: string) => {
@@ -183,6 +279,140 @@ export const FaultDisposalProvider: React.FC<{ children: React.ReactNode }> = ({
     const next = clampSeq(seq);
     setFault((prev) => ({ ...prev, faultSeq: next, faultNo: makeFaultNo(prev.faultType, next) }));
   }, []);
+
+  const setSatelliteCode = useCallback((code: string) => {
+    setFault((prev) => ({ ...prev, satelliteCode: String(code || '') }));
+  }, []);
+
+  /* 目标卫星列表：供编辑器顶部选择，决定后续加载哪颗卫星的参数目录。 */
+  useEffect(() => {
+    let alive = true;
+    setSatellitesLoading(true);
+    listSatellites({ page: 1, page_size: 500 })
+      .then((resp) => {
+        if (!alive) return;
+        setSatellites(
+          (resp.list || []).map((item) => ({
+            value: item.satelliteCode,
+            label: `${item.satelliteName}（${item.satelliteCode}）`,
+            id: String(item.id),
+          })),
+        );
+      })
+      .catch((e: any) => {
+        if (alive) message.error(e?.message ?? '加载卫星列表失败');
+      })
+      .finally(() => {
+        if (alive) setSatellitesLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  /**
+   * 按目标卫星加载遥测参数目录（b_param）。
+   *
+   * 这是判读条件「参数下拉」的唯一数据源，取代了原先写死的 5 项示例参数。
+   * 过滤规则与后端白名单一致：para_type = 11（无用类）不参与判读；
+   * 同一卫星下不同遥测包可能存在同名 para_code，按 code 去重保留首条。
+   */
+  useEffect(() => {
+    const code = String(fault.satelliteCode || '').trim();
+    const target = code ? satellites.find((item) => item.value === code) : undefined;
+    if (!target) {
+      setParameterCatalog([]);
+      return () => undefined;
+    }
+
+    let alive = true;
+    setParameterLoading(true);
+    getSatelliteTree(target.id)
+      .then((tree) => {
+        if (!alive) return;
+        const choices: SignalChoice[] = [];
+        const seen = new Set<string>();
+        (tree.packages || []).forEach((pkg) => {
+          (pkg.params || []).forEach((param) => {
+            if (param.paraType === 11) return;
+            const paramCode = String(param.paraCode || '');
+            if (!paramCode || seen.has(paramCode)) return;
+            seen.add(paramCode);
+            choices.push({
+              code: paramCode,
+              path: `${pkg.packageName}/${paramCode}_${param.paraName}`,
+            });
+          });
+        });
+        setParameterCatalog(choices);
+      })
+      .catch((e: any) => {
+        if (!alive) return;
+        setParameterCatalog([]);
+        message.error(e?.message ?? '加载卫星遥测参数失败');
+      })
+      .finally(() => {
+        if (alive) setParameterLoading(false);
+      });
+
+    return () => {
+      alive = false;
+    };
+  }, [fault.satelliteCode, satellites]);
+
+  /**
+   * 按目标卫星加载指令组与指令（b_instruction_group / b_instruction）。
+   *
+   * 两个接口都一次性拉全量，再在前端按 ins_group_id 分组：一颗卫星的指令通常在
+   * 数百条以内，一次加载可避免「每次切换指令组都发请求」，交互更顺畅。
+   * 取代了原先写死的指令组A / 指令组B（D3 / D4 / B3 / B4 等假数据）。
+   */
+  useEffect(() => {
+    const code = String(fault.satelliteCode || '').trim();
+    const target = code ? satellites.find((item) => item.value === code) : undefined;
+    if (!target) {
+      setInstructionGroups([]);
+      return () => undefined;
+    }
+
+    let alive = true;
+    setInstructionsLoading(true);
+    Promise.all([
+      listInstructionGroups({ satellite_id: target.id, page: 1, page_size: 500 }),
+      listInstructions({ satellite_id: target.id, page: 1, page_size: 2000 }),
+    ])
+      .then(([groupResp, instructionResp]) => {
+        if (!alive) return;
+        const allInstructions = instructionResp.list || [];
+        setInstructionGroups(
+          (groupResp.list || []).map((group) => ({
+            id: String(group.id),
+            name: group.insGroupName,
+            code: group.insGroupCode,
+            instructions: allInstructions
+              .filter((item) => String(item.insGroupId) === String(group.id))
+              .map((item) => ({
+                id: String(item.id),
+                name: item.insName,
+                code: item.insCode,
+                displayName: `${item.insCode}_${item.insName}`,
+              })),
+          })),
+        );
+      })
+      .catch((e: any) => {
+        if (!alive) return;
+        setInstructionGroups([]);
+        message.error(e?.message ?? '加载卫星指令库失败');
+      })
+      .finally(() => {
+        if (alive) setInstructionsLoading(false);
+      });
+
+    return () => {
+      alive = false;
+    };
+  }, [fault.satelliteCode, satellites]);
 
   const setNodes = useCallback((updater: (prev: FlowNode[]) => FlowNode[]) => {
     setRawNodes((prev) => updater(prev));
@@ -253,7 +483,10 @@ export const FaultDisposalProvider: React.FC<{ children: React.ReactNode }> = ({
       const usedBeforeRaw = String(rawFault.usedBefore || '').trim();
       const usedBefore = ['否', '是', '未知'].includes(usedBeforeRaw) ? usedBeforeRaw : '未知';
 
-      setFault({
+      // 保留目标卫星绑定（satelliteCode 属于流程归属，不随故障库导入而变化），
+      // 否则从故障库载入数据会把已选卫星清空、连带参数目录失效。
+      setFault((prev) => ({
+        ...prev,
         faultType: type,
         faultSeq: seq,
         faultNo: makeFaultNo(type, seq),
@@ -270,7 +503,7 @@ export const FaultDisposalProvider: React.FC<{ children: React.ReactNode }> = ({
         riskAnalysis: String(
           rawFault.riskAnalysis || rawFault.riskAnalysisDescription || '',
         ).trim(),
-      });
+      }));
 
       const nodes: FlowNode[] = [
         {
@@ -319,12 +552,13 @@ export const FaultDisposalProvider: React.FC<{ children: React.ReactNode }> = ({
           const commandCode = String(step.commandCode || '').trim();
           const nameOnly = String(step.commandName || '未命名指令').trim() || '未命名指令';
           const displayName = commandCode ? `${commandCode}_${nameOnly}` : nameOnly;
-          const group = registerImportedCommandName(displayName);
+          const groupCode = registerImportedCommandName(displayName);
           const command: CommandFlowNode = {
             id: genId('cmd'),
             type: 'command',
             parentId,
-            commandGroup: group,
+            commandGroup: groupCode,
+            commandGroupName: AI_IMPORTED_GROUP,
             commandName: displayName,
             commandCode,
             commandParams: String(step.commandParams || '').trim(),
@@ -489,6 +723,13 @@ export const FaultDisposalProvider: React.FC<{ children: React.ReactNode }> = ({
       updateFault,
       setFaultType,
       setFaultSeq,
+      satellites,
+      satellitesLoading,
+      parameterCatalog,
+      parameterLoading,
+      setSatelliteCode,
+      instructionGroups,
+      instructionsLoading,
       nodes,
       setNodes,
       updateNode,
@@ -523,6 +764,13 @@ export const FaultDisposalProvider: React.FC<{ children: React.ReactNode }> = ({
       updateFault,
       setFaultType,
       setFaultSeq,
+      satellites,
+      satellitesLoading,
+      parameterCatalog,
+      parameterLoading,
+      setSatelliteCode,
+      instructionGroups,
+      instructionsLoading,
       nodes,
       setNodes,
       updateNode,
@@ -570,4 +818,4 @@ export function useFaultDisposal(): FaultDisposalContextValue {
   return ctx;
 }
 
-export { splitCommandDisplayName };
+export { FAULT_ROOT_ID, splitCommandDisplayName };

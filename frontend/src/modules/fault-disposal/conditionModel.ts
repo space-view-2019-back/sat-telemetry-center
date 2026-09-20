@@ -24,24 +24,44 @@ export interface SignalChoice {
   path: string;
 }
 
-/** 指令组预设（与 HTML 的 commands 常量一致，运行期可追加「AI解析导入」）。 */
-export const COMMAND_GROUPS: Record<string, string[]> = {
-  指令组A: ['D3_授时模式设置指令', 'D4_授时模式设置指令'],
-  指令组B: ['B3_短报文一体机配电控制', 'B4_北斗短报文通信设置'],
-};
+/** 解析导入指令的固定分组名（展示用）。 */
+export const AI_IMPORTED_GROUP = 'AI解析导入';
 
-/** 读取指令组（含解析导入追加的分组）。 */
-export function getCommandGroups(): Record<string, string[]> {
-  return COMMAND_GROUPS;
+/**
+ * 解析导入指令的固定分组编码。
+ *
+ * 该分组不是库内记录（解析出的指令尚未同步进 b_instruction），
+ * 因此给它一个保留编码，使 FlowNode.commandGroup 始终是「编码」语义，
+ * 与库内分组保持一致的引用方式。
+ */
+export const AI_IMPORTED_GROUP_CODE = 'AI_IMPORTED';
+
+/**
+ * 解析导入（DOC / DOCX / 百炼）运行期登记的指令展示名。
+ *
+ * 原实现内置「指令组A / 指令组B」两个写死分组（含 D3 / D4 / B3 / B4 等假数据），
+ * 这些指令并不存在于 b_instruction，已随硬编码清理移除。
+ * 指令组与指令统一从目标卫星的 b_instruction_group / b_instruction 读取
+ * （见 FaultDisposalContext 的 instructionGroups）。
+ *
+ * 本数组只承载「AI解析导入」这一类**运行期临时**的指令：解析文档得到的指令
+ * 尚未同步进指令库，无法归属到任何库内分组，因此单独成组以便用户在属性面板中选用。
+ */
+const importedCommands: string[] = [];
+
+/**
+ * 登记解析导入的指令展示名（等价于 HTML 的 registerImportedCommandName），
+ * 返回其所属分组的**编码**（与 FlowNode.commandGroup 的编码语义保持一致）。
+ */
+export function registerImportedCommandName(displayName: string): string {
+  const name = String(displayName || '未命名指令').trim() || '未命名指令';
+  if (!importedCommands.includes(name)) importedCommands.push(name);
+  return AI_IMPORTED_GROUP_CODE;
 }
 
-/** 解析导入的指令名自动登记到「AI解析导入」分组（等价于 HTML 的 registerImportedCommandName）。 */
-export function registerImportedCommandName(displayName: string): string {
-  const group = 'AI解析导入';
-  if (!COMMAND_GROUPS[group]) COMMAND_GROUPS[group] = [];
-  const name = String(displayName || '未命名指令').trim() || '未命名指令';
-  if (!COMMAND_GROUPS[group].includes(name)) COMMAND_GROUPS[group].push(name);
-  return group;
+/** 读取解析导入的指令展示名副本（供属性面板合并展示）。 */
+export function getImportedCommands(): string[] {
+  return [...importedCommands];
 }
 
 /** 拆分「代号_名称」展示名。 */
@@ -53,14 +73,20 @@ export function splitCommandDisplayName(commandName: string): { code: string; na
     : { code: '', name: raw || '未命名指令' };
 }
 
-/** 遥测参数预设（固定 5 项）。 */
-export const conditionSignalOptions: SignalChoice[] = [
-  { code: 'AD001', path: 'AD_模拟量遥测包/AD001_星务接口板工作电流' },
-  { code: 'AD002', path: 'AD_模拟量遥测包/AD002_CPU板工作电流' },
-  { code: 'AD003', path: 'AD_模拟量遥测包/AD003_载荷板工作电流' },
-  { code: 'TEMP01', path: '温度遥测包/TEMP01_舱内温度' },
-  { code: 'VOLT01', path: '电源遥测包/VOLT01_母线电压' },
-];
+/**
+ * 参数下拉的「空目录」占位项。
+ *
+ * 原实现内置 5 项写死的示例参数（AD001 / TEMP01 …），这些编码并不存在于
+ * b_param 中，会让发布校验失败。现已移除：参数一律来自目标卫星的 b_param，
+ * 由 FaultDisposalContext 加载后经 parameterCatalog 注入。
+ *
+ * 该占位项用于「未选卫星」或「参数加载中」：保证 <select> 在空候选集下
+ * 仍能取到选中项，避免渲染期访问 undefined.code 抛错。
+ */
+export const EMPTY_SIGNAL_CHOICE: SignalChoice = {
+  code: '',
+  path: '— 请先选择目标卫星，暂无可用参数 —',
+};
 
 export const conditionOperatorOptions: { value: ConditionOperator; label: string }[] = [
   { value: 'between', label: '阈值类/在范围内' },
@@ -85,16 +111,23 @@ export function nextConditionId(config: { idSeed: number }): string {
   return 'cond_' + config.idSeed++;
 }
 
+/**
+ * 新建条件叶子。
+ *
+ * @param catalog 目标卫星的遥测参数目录。非空时默认选中首个参数，便于快速录入；
+ *                为空时参数留空，由用户在属性面板中选择（不再写死示例参数）。
+ */
 export function makeCondition(
   config: { idSeed: number },
   overrides: Partial<ConditionLeaf> = {},
+  catalog: SignalChoice[] = [],
 ): ConditionLeaf {
-  const signal = conditionSignalOptions[0];
+  const signal = catalog[0];
   return {
     id: nextConditionId(config),
     type: 'condition',
-    signalCode: signal.code,
-    signalPath: signal.path,
+    signalCode: signal?.code ?? '',
+    signalPath: signal?.path ?? '',
     operator: 'between',
     min: '0.10',
     max: '0.35',
@@ -118,8 +151,19 @@ export function makeConditionGroup(
   };
 }
 
-/** 创建默认 / 示例条件配置。 */
-export function createConditionConfig(demo: 'default' | 'orAnd' = 'default'): ConditionConfig {
+/**
+ * 创建条件配置。
+ *
+ * @param demo    'default' 单条件；'orAnd' 生成「OR 组 + 嵌套 AND 组」的**结构**示例。
+ * @param catalog 目标卫星的遥测参数目录；有值时新条件默认选中首个参数。
+ *
+ * 注意：原实现内置 AD001 / TEMP01 / VOLT01 等示例参数，这些编码并不存在于 b_param，
+ * 会让发布校验失败，现已全部移除 —— 示例只体现条件树的组合结构，参数一律取自 catalog。
+ */
+export function createConditionConfig(
+  demo: 'default' | 'orAnd' = 'default',
+  catalog: SignalChoice[] = [],
+): ConditionConfig {
   const config: ConditionConfig = {
     idSeed: 1,
     tree: { id: 'g0', type: 'group', logic: 'AND', explicit: false, children: [] },
@@ -133,29 +177,11 @@ export function createConditionConfig(demo: 'default' | 'orAnd' = 'default'): Co
       config,
       'OR',
       [
-        makeCondition(config, {
-          signalCode: 'AD001',
-          signalPath: 'AD_模拟量遥测包/AD001_星务接口板工作电流',
-          operator: 'gt',
-          value: '0.35',
-        }),
+        makeCondition(config, {}, catalog),
         makeConditionGroup(
           config,
           'AND',
-          [
-            makeCondition(config, {
-              signalCode: 'TEMP01',
-              signalPath: '温度遥测包/TEMP01_舱内温度',
-              operator: 'gt',
-              value: '45',
-            }),
-            makeCondition(config, {
-              signalCode: 'VOLT01',
-              signalPath: '电源遥测包/VOLT01_母线电压',
-              operator: 'lt',
-              value: '24',
-            }),
-          ],
+          [makeCondition(config, {}, catalog), makeCondition(config, {}, catalog)],
           true,
         ),
       ],
@@ -164,20 +190,7 @@ export function createConditionConfig(demo: 'default' | 'orAnd' = 'default'): Co
     return config;
   }
 
-  config.tree = makeConditionGroup(
-    config,
-    'AND',
-    [
-      makeCondition(config, {
-        signalCode: 'AD001',
-        signalPath: 'AD_模拟量遥测包/AD001_星务接口板工作电流',
-        operator: 'between',
-        min: '0.10',
-        max: '0.35',
-      }),
-    ],
-    false,
-  );
+  config.tree = makeConditionGroup(config, 'AND', [makeCondition(config, {}, catalog)], false);
   return config;
 }
 
@@ -195,21 +208,41 @@ export function ensureConditionConfig(config?: ConditionConfig | null): Conditio
  * 参数选择
  * ------------------------------------------------------------------ */
 
-export function getConditionSignalChoices(node?: ConditionLeaf | null): SignalChoice[] {
-  const choices: SignalChoice[] = [...conditionSignalOptions];
+/**
+ * 参数下拉候选项（来自目标卫星的 b_param 目录）。
+ *
+ * 三种情形都要保证返回非空，否则 <select> 取不到选中项会渲染报错：
+ *   1. catalog 有值：直接使用，并在末尾补齐「当前值不在目录内」的项
+ *      （典型场景：切换卫星后旧参数已不属于新卫星，仍需回显以便用户看到差异）；
+ *   2. catalog 为空但有当前值：只返回当前值；
+ *   3. catalog 为空且无当前值：返回占位项。
+ */
+export function getConditionSignalChoices(
+  node?: ConditionLeaf | null,
+  catalog: SignalChoice[] = [],
+): SignalChoice[] {
   const code = String(node?.signalCode || '').trim();
+
+  if (!catalog.length) {
+    return code ? [{ code, path: node?.signalPath || code }] : [EMPTY_SIGNAL_CHOICE];
+  }
+
+  const choices: SignalChoice[] = [...catalog];
   if (code && !choices.some((item) => item.code === code)) {
     choices.push({ code, path: node?.signalPath || code });
   }
   return choices;
 }
 
-export function applyConditionSignal(node: ConditionLeaf, code: string): void {
-  const signal =
-    getConditionSignalChoices(node).find((item) => item.code === code) ||
-    conditionSignalOptions[0];
-  node.signalCode = signal.code;
-  node.signalPath = signal.path;
+/** 选择参数：同时写入 signalCode 与 signalPath（path 由目录反查，找不到时退化为 code）。 */
+export function applyConditionSignal(
+  node: ConditionLeaf,
+  code: string,
+  catalog: SignalChoice[] = [],
+): void {
+  const signal = catalog.find((item) => item.code === code);
+  node.signalCode = code;
+  node.signalPath = signal ? signal.path : code;
 }
 
 /* ------------------------------------------------------------------ *
@@ -364,18 +397,21 @@ export function conditionLogicText(logic: 'AND' | 'OR'): string {
   return logic === 'AND' ? '且' : '或';
 }
 
-/** 参数短名（取路径最后一段）。 */
+/**
+ * 参数短名（取路径最后一段）。
+ *
+ * 条件叶子自身已持久化 signalPath，无需再查参数目录 —— 这样「切换卫星后旧参数
+ * 已不在当前目录」以及历史数据也能正确展示。
+ */
 export function conditionSignalName(node: ConditionLeaf): string {
-  const signal = conditionSignalOptions.find((s) => s.code === node.signalCode);
-  const raw = signal ? signal.path : node.signalPath || node.signalCode;
+  const raw = node.signalPath || node.signalCode;
   const parts = String(raw).split('/');
   return parts[parts.length - 1] || node.signalCode;
 }
 
 /** 参数完整路径。 */
 export function conditionDetail(node: ConditionLeaf): string {
-  const signal = conditionSignalOptions.find((s) => s.code === node.signalCode);
-  return signal ? signal.path : node.signalPath || node.signalCode;
+  return node.signalPath || node.signalCode;
 }
 
 /** 表达式生成。 */
@@ -631,7 +667,27 @@ export function createConditionConfigFromParsed(
   return config;
 }
 
-/** 由旧版 monitors 结构迁移为条件树（指令节点缺省监视条件时使用）。 */
+/**
+ * 从「包名/代号_名称」或「代号_名称」形式的展示路径中提取参数代号。
+ *
+ * 视觉路径由 FaultDisposalContext 组装为 `${packageName}/${paraCode}_${paraName}`；
+ * 历史数据可能只有 `${paraCode}_${paraName}`。取最后一段后再按首个下划线切分，
+ * 切不出时退化为整段（宁可保留原值，也不丢信息）。
+ */
+function extractParamCode(rawSignal: string): string {
+  const raw = String(rawSignal || '').trim();
+  if (!raw) return '';
+  const tail = raw.includes('/') ? raw.slice(raw.lastIndexOf('/') + 1) : raw;
+  const idx = tail.indexOf('_');
+  return idx > 0 ? tail.slice(0, idx) : tail;
+}
+
+/**
+ * 由旧版 monitors 结构迁移为条件树（解析导入的历史数据兼容用）。
+ *
+ * 不再内置示例监视条件：monitors 为空时返回空条件树。
+ * 原实现在缺省时写入 AD001 等编码，这些编码不在 b_param 中会导致发布校验失败。
+ */
 export function createMonitorConditionConfigFromLegacy(
   monitors: Array<{ telemetry?: string; formula?: string; value?: string }> = [],
 ): ConditionConfig {
@@ -643,20 +699,11 @@ export function createMonitorConditionConfigFromLegacy(
     integratedFocusId: null,
   };
 
-  const source =
-    Array.isArray(monitors) && monitors.length
-      ? monitors
-      : [
-          {
-            telemetry: conditionSignalOptions[0].path,
-            formula: '在范围内',
-            value: '0.10~0.35',
-          },
-        ];
+  const source = Array.isArray(monitors) ? monitors.filter((mon) => mon && mon.telemetry) : [];
 
   const children = source.map((mon) => {
-    const rawSignal = String(mon.telemetry || conditionSignalOptions[0].path);
-    const signalCode = rawSignal.split('_')[0] || conditionSignalOptions[0].code;
+    const rawSignal = String(mon.telemetry || '');
+    const signalCode = extractParamCode(rawSignal) || rawSignal;
     const formula = String(mon.formula || '');
     let operator: ConditionOperator = 'between';
     if (formula === '不在范围内') operator = 'notBetween';

@@ -8,6 +8,7 @@
  */
 
 import React, { useRef, useState } from 'react';
+import { Select } from 'antd';
 import type {
   ConditionConfig,
   ConditionGroup,
@@ -29,6 +30,7 @@ import {
   normalizeConditionTree,
   countConditionLeaves,
 } from './conditionModel';
+import { useFaultDisposal } from './FaultDisposalContext';
 
 const LOCAL_CSS = `
 .condition-tree-editor .condition-new {
@@ -80,6 +82,13 @@ const ConditionTreeEditor: React.FC<ConditionTreeEditorProps> = ({
   onFocusCondition,
   extraButtons,
 }) => {
+  /**
+   * 遥测参数目录来自目标卫星的 b_param（由 FaultDisposalContext 按 satelliteCode 加载）。
+   * 组件保持其余逻辑为受控纯函数，仅这一项通过 context 注入，避免从 PropertyPanel
+   * 到叶子节点的多层 props 透传。
+   */
+  const { parameterCatalog, parameterLoading } = useFaultDisposal();
+
   const [newIds, setNewIds] = useState<Record<string, boolean>>({});
   const timers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
 
@@ -118,7 +127,7 @@ const ConditionTreeEditor: React.FC<ConditionTreeEditorProps> = ({
   const changeSignal = (leafId: string, code: string) => {
     produce((work) => {
       const node = findConditionNode(work.tree, leafId);
-      if (node && node.type === 'condition') applyConditionSignal(node, code);
+      if (node && node.type === 'condition') applyConditionSignal(node, code, parameterCatalog);
       work.pendingFocusConditionId = leafId;
     });
     onFocusCondition?.(leafId);
@@ -175,7 +184,7 @@ const ConditionTreeEditor: React.FC<ConditionTreeEditorProps> = ({
     produce((work) => {
       const target = findConditionNode(work.tree, groupId);
       if (target && target.type === 'group') {
-        const created = makeCondition(work);
+        const created = makeCondition(work, {}, parameterCatalog);
         target.children = target.children || [];
         target.children.push(created);
         work.pendingFocusConditionId = created.id;
@@ -192,7 +201,7 @@ const ConditionTreeEditor: React.FC<ConditionTreeEditorProps> = ({
     produce((work) => {
       const target = findConditionNode(work.tree, groupId);
       if (target && target.type === 'group') {
-        const created = makeCondition(work);
+        const created = makeCondition(work, {}, parameterCatalog);
         target.children.push(makeConditionGroup(work, logic, [created], true));
         work.pendingFocusConditionId = created.id;
         createdId = created.id;
@@ -329,7 +338,7 @@ const ConditionTreeEditor: React.FC<ConditionTreeEditorProps> = ({
 
     /* ---- 条件叶子 ---- */
     const leaf: ConditionLeaf = node;
-    const signalChoices = getConditionSignalChoices(leaf);
+    const signalChoices = getConditionSignalChoices(leaf, parameterCatalog);
     const selectedSignal = signalChoices.find((s) => s.code === leaf.signalCode) || signalChoices[0];
     const op = (leaf.operator || 'between') as ConditionOperator;
     const showBetween = RANGE_OPERATORS.includes(op);
@@ -348,21 +357,30 @@ const ConditionTreeEditor: React.FC<ConditionTreeEditorProps> = ({
         id={`condition-card-${leaf.id}`}
       >
         <div className="condition-field-stack">
-          <select
-            data-cond-action="changeSignal"
-            data-cond-id={leaf.id}
-            value={selectedSignal.code}
+          {/* 参数下拉：可搜索（参数可达数百项，原生 select 只能靠键盘前缀匹配）。
+              label 为「包名/代号_名称」，因此输入代号或中文名都能命中。 */}
+          <Select
+            value={selectedSignal.code || undefined}
             title={selectedSignal.path}
-            onChange={(e) => changeSignal(leaf.id, e.target.value)}
-          >
-            {signalChoices.map((item) => (
-              <option key={item.code} value={item.code}>
-                {item.path}
-              </option>
-            ))}
-          </select>
+            showSearch
+            allowClear
+            optionFilterProp="label"
+            placeholder={
+              parameterCatalog.length
+                ? '输入代号或名称搜索遥测参数'
+                : '请先在右上角选择目标卫星'
+            }
+            loading={parameterLoading}
+            options={signalChoices
+              .filter((item) => item.code)
+              .map((item) => ({ value: item.code, label: item.path }))}
+            onChange={(value) => changeSignal(leaf.id, String(value || ''))}
+            notFoundContent={parameterCatalog.length ? '无匹配参数' : '暂无可用参数'}
+            size="small"
+            style={{ width: '100%' }}
+          />
           <div className="condition-selected-detail" title={selectedSignal.path}>
-            完整参数：{selectedSignal.path}
+            {selectedSignal.code ? `完整参数：${selectedSignal.path}` : '尚未选择参数'}
           </div>
 
           <select

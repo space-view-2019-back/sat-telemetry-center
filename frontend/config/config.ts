@@ -50,8 +50,9 @@ export default defineConfig({
         { path: '/judge/rules', component: '@/modules/interpretation/JudgeRuleListPage' },
         { path: '/judge/evaluations', component: '@/modules/judge/EvaluationListPage' },
 
-        // 故障处置配置（参考故障处置流程配置设计）
-        { path: '/fault-disposal', component: '@/modules/fault-disposal/FaultDisposalConfig' },
+        // 故障处置配置：菜单进入列表页；新增 / 编辑进入独立编辑页（画布）
+        { path: '/fault-disposal', component: '@/modules/fault-disposal/FaultDisposalListPage' },
+        { path: '/fault-disposal/:id', component: '@/modules/fault-disposal/FaultDisposalConfig' },
       ],
     },
   ],

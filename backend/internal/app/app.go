@@ -19,6 +19,7 @@ import (
 	"sat-telemetry-eval/backend/internal/modules/auth"
 	"sat-telemetry-eval/backend/internal/modules/datacenter"
 	"sat-telemetry-eval/backend/internal/modules/dingtalk_sync"
+	"sat-telemetry-eval/backend/internal/modules/fault_disposal"
 	"sat-telemetry-eval/backend/internal/modules/interpretation"
 	"sat-telemetry-eval/backend/internal/modules/judge"
 	"sat-telemetry-eval/backend/internal/modules/judge/cache"
@@ -237,6 +238,18 @@ func Run() error {
 		_ = jEngine // 避免未使用告警（已通过 hook 间接使用）
 	}
 
+	// ============ 故障处置流程配置（fault_disposal）============
+	// 参数白名单与卫星反查直接复用判读中心对 b_param / b_satellite 的只读实现：
+	// 同一张表、同一套过滤规则（para_type <> 11），无需重复实现。
+	var faultDisposalHandler *fault_disposal.Handler
+	if ds.PG() != nil {
+		fdRepo := fault_disposal.NewRepository(ds.PG())
+		fdSvc := fault_disposal.NewService(fdRepo,
+			judge.NewSatelliteRepoPG(ds.PG()),
+			judge.NewParamRepoPG(ds.PG()))
+		faultDisposalHandler = fault_disposal.NewHandler(fdSvc)
+	}
+
 	// ============ 钉钉同步：部门 / 日志 / 调度 ============
 	syncRepo := dingtalk_sync.NewRepository(ds.PG())
 	var syncSvc *dingtalk_sync.Service
@@ -286,6 +299,7 @@ func Run() error {
 		InterpretationHandler: interpretationHandler,
 		DatacenterHandler:   datacenterHandler,
 		JudgeHandler:        judgeHandler,
+		FaultDisposalHandler: faultDisposalHandler,
 	})
 
 	srv := &http.Server{
@@ -330,6 +344,7 @@ type Deps struct {
 	InterpretationHandler *interpretation.Handler
 	DatacenterHandler    *datacenter.Handler
 	JudgeHandler         *judge.Handler
+	FaultDisposalHandler *fault_disposal.Handler
 }
 
 func registerRoutes(r *gin.Engine, d *Deps) {
@@ -382,6 +397,10 @@ func registerRoutes(r *gin.Engine, d *Deps) {
 	if d.JudgeHandler != nil {
 		d.JudgeHandler.RegisterPublic(v1)
 		d.JudgeHandler.RegisterProtected(protected)
+	}
+	// 故障处置流程配置：所有已登录用户均可访问
+	if d.FaultDisposalHandler != nil {
+		d.FaultDisposalHandler.RegisterProtected(protected)
 	}
 }
 

@@ -79,6 +79,13 @@ export interface FaultInfo {
   faultSeq: string;
   /** 故障编号 = 故障类型 + 三位流水号。 */
   faultNo: string;
+  /**
+   * 目标卫星业务编码（对应 b_satellite.satellite_code）。
+   *
+   * 判读条件中的遥测参数按卫星隔离（b_param 通过 satellite_id 组织），
+   * 因此必须先绑定卫星，才能加载该卫星的可选参数目录。空串表示未绑定。
+   */
+  satelliteCode: string;
   faultName: string;
   /** 故障等级（如「Ⅱ级」）。 */
   faultLevel: string;
@@ -129,8 +136,20 @@ export interface CommandFlowNode {
   id: string;
   type: 'command';
   parentId: string;
-  /** 指令组（下拉预设分组）。 */
+  /**
+   * 指令组编码（b_instruction_group.ins_group_code）。
+   *
+   * 存**编码**而非组名：组名（ins_group_name）在库里没有唯一约束，
+   * 同一卫星下可能存在多个同名组，用名字做引用会张冠李戴。
+   * 展示用名称见 commandGroupName。
+   */
   commandGroup: string;
+  /**
+   * 指令组名称（b_instruction_group.ins_group_name），仅用于界面与 Markdown 展示。
+   *
+   * 冗余自指令库，避免展示时再依赖指令库上下文（如保存阶段生成 markdown_text 时）。
+   */
+  commandGroupName?: string;
   /** 指令信息展示名，形如「K19_测控A复位FPGA」。 */
   commandName: string;
   /** 指令代号。 */

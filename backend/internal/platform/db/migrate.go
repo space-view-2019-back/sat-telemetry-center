@@ -39,6 +39,14 @@ var pgMigrationFiles = []string{
 	// 013_instruction_and_sync_type.sql：指令组/指令表 + 同步日志 sync_type 字段。
 	"013_instruction_and_sync_type.sql",
 	"014_instruction_send_log.sql",
+	// 015_fault_disposal_init.sql：故障处置流程配置（身份 + 不可变修订版本 + 参数引用，共 3 张表）。
+	"015_fault_disposal_init.sql",
+	// 016_fault_disposal_satellite.sql：fault_disposal 增加目标卫星外键列 + 部分索引。
+	"016_fault_disposal_satellite.sql",
+	// 017_fault_disposal_flow_count.sql：fault_disposal 增加判读 / 指令数冗余计数列。
+	"017_fault_disposal_flow_count.sql",
+	// 018_fault_disposal_unique_active.sql：故障编号唯一约束改为部分唯一索引（仅约束未删除行）。
+	"018_fault_disposal_unique_active.sql",
 }
 
 // MigrationDir 返回 PG 迁移目录。

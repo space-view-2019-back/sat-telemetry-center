@@ -5,7 +5,8 @@
  * 面板浮于画布之上，按选中节点类型渲染故障 / 判读 / 指令三种配置。
  */
 
-import React from 'react';
+import React, { useEffect, useState } from 'react';
+import { message } from 'antd';
 import type {
   CommandFlowNode,
   ConditionConfig,
@@ -13,21 +14,19 @@ import type {
   FlowNode,
 } from './types';
 import {
-  COMMAND_GROUPS,
+  AI_IMPORTED_GROUP,
+  AI_IMPORTED_GROUP_CODE,
   collectConditionSignalDetails,
   collectConditionSignals,
   createConditionConfig,
   ensureConditionConfig,
-  getCommandGroups,
   getConditionExpression,
+  getImportedCommands,
   splitCommandDisplayName,
 } from './conditionModel';
 import { buildJudgeDesc, hasCommandChild, judgeDesc, nodeTitle } from './flowModel';
 import { useFaultDisposal, FAULT_ROOT_ID } from './FaultDisposalContext';
 import ConditionTreeEditor from './ConditionTreeEditor';
-
-/* 让「AI解析导入」等运行时新增分组也能被读取。 */
-void COMMAND_GROUPS;
 
 const optionTags = (options: string[], selected?: string) =>
   options.map((opt) => (
@@ -47,7 +46,44 @@ const PropertyPanel: React.FC = () => {
     addJudgeBranch,
     addCommandChild,
     addJudgeAfterCommand,
+    parameterCatalog,
+    instructionGroups,
+    instructionsLoading,
+    updateFault,
+    setFaultType,
+    setFaultSeq,
   } = useFaultDisposal();
+
+  /**
+   * 故障编号输入缓冲。
+   *
+   * 用 draft 而非直接受控：编号是复合值（类型 E/G + 三位流水号），逐字输入时
+   * 中间态（如刚敲下 "E"）不合法，若直接校验回写会吞掉字符。
+   * 这里允许自由输入，失焦 / 回车时才校验并提交。
+   */
+  const [faultNoDraft, setFaultNoDraft] = useState<string | null>(null);
+
+  /* 切换选中节点时丢弃未提交的草稿，避免残留到下次打开故障面板。 */
+  useEffect(() => {
+    setFaultNoDraft(null);
+  }, [selectedId]);
+
+  const commitFaultNo = () => {
+    if (faultNoDraft === null) return;
+    const next = faultNoDraft.trim().toUpperCase();
+    setFaultNoDraft(null);
+
+    const matched = next.match(/^([EG])0*(\d{1,3})$/);
+    if (!matched) {
+      message.warning('故障编号格式为「E」或「G」+ 1~3 位数字，例如 E001、G012');
+      return;
+    }
+    const type = matched[1] as 'E' | 'G';
+    const seq = String(Math.max(1, Math.min(999, Number(matched[2]) || 1)));
+    // 两个 setter 均基于最新 prev 计算 faultNo，按序调用后编号即为 makeFaultNo(type, seq)。
+    setFaultType(type);
+    setFaultSeq(seq);
+  };
 
   if (!propertyPanelOpen) return null;
 
@@ -76,14 +112,36 @@ const PropertyPanel: React.FC = () => {
     return (
       <div className="property-panel" style={{ display: 'block' }}>
         {closeBtn}
-        <div className="meta">节点名称显示为“名称 + 编号”。故障节点可新增多个判读分支。</div>
+        <div className="meta">
+          节点标题显示为「故障名称（故障编号）」。两者直接写入故障基础信息，画布与预览会同步更新。
+        </div>
         <div className="field">
-          <label>节点名称</label>
-          <input className="readonly" readOnly value={fault.faultName} />
+          <label>故障名称</label>
+          <input
+            data-fault-bind="faultName"
+            placeholder="请输入故障名称"
+            value={fault.faultName}
+            onChange={(e) => updateFault({ faultName: e.target.value })}
+          />
         </div>
         <div className="field">
           <label>故障编号</label>
-          <input className="readonly" readOnly value={fault.faultNo} />
+          <input
+            data-fault-bind="faultNo"
+            placeholder="例如 E001、G012"
+            value={faultNoDraft ?? fault.faultNo}
+            onChange={(e) => setFaultNoDraft(e.target.value)}
+            onBlur={commitFaultNo}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                commitFaultNo();
+              }
+            }}
+          />
+          <div className="condition-expr-desc">
+            由「故障类型（E / G）+ 三位流水号」组成，失焦或回车后生效。
+          </div>
         </div>
         <button className="btn primary" id="propAddJudge" type="button" onClick={addJudgeBranch}>
           新增判读分支
@@ -153,14 +211,14 @@ const PropertyPanel: React.FC = () => {
                 label: '恢复单条件',
                 onClick: () =>
                   updateNode(judge.id, {
-                    conditionConfig: createConditionConfig(),
+                    conditionConfig: createConditionConfig('default', parameterCatalog),
                   } as Partial<FlowNode>),
               },
               {
                 label: 'OR / AND 示例',
                 onClick: () =>
                   updateNode(judge.id, {
-                    conditionConfig: createConditionConfig('orAnd'),
+                    conditionConfig: createConditionConfig('orAnd', parameterCatalog),
                   } as Partial<FlowNode>),
               },
             ]}
@@ -198,9 +256,32 @@ const PropertyPanel: React.FC = () => {
 
   /* ---------------- 指令节点 ---------------- */
   const command = node as CommandFlowNode;
-  const groups = getCommandGroups();
-  const groupNames = Object.keys(groups);
-  const commandList = groups[command.commandGroup] || [];
+  /**
+   * 指令组下拉的数据源 = 目标卫星的指令库（b_instruction_group）+ 解析导入的临时分组。
+   * 原先写死的「指令组A / 指令组B」已移除。
+   */
+  const importedCommands = getImportedCommands();
+  /**
+   * 指令组下拉项：value 用 ins_group_code（库内唯一），显示的文本用 ins_group_name。
+   *
+   * commandGroup 存编码而非组名 —— 组名在 b_instruction_group 上没有唯一约束，
+   * 同名组会让「按名称回查」命中错误的分组。
+   * 解析导入的临时指令不属于任何库内分组，使用保留编码 AI_IMPORTED_GROUP_CODE。
+   */
+  const groupOptions = [
+    ...instructionGroups.map((group) => ({ code: group.code, name: group.name })),
+    ...(importedCommands.length
+      ? [{ code: AI_IMPORTED_GROUP_CODE, name: AI_IMPORTED_GROUP }]
+      : []),
+  ];
+  const currentGroup =
+    command.commandGroup === AI_IMPORTED_GROUP_CODE
+      ? undefined
+      : instructionGroups.find((group) => group.code === command.commandGroup);
+  const commandList: string[] =
+    command.commandGroup === AI_IMPORTED_GROUP_CODE
+      ? importedCommands
+      : currentGroup?.instructions.map((item) => item.displayName) ?? [];
   const config = ensureConditionConfig(command.monitorConditionConfig);
   const expr = getConditionExpression(config);
   const signalDetails = collectConditionSignalDetails(config.tree);
@@ -217,21 +298,38 @@ const PropertyPanel: React.FC = () => {
 
       <div className="field-compact">
         <div>
-          <label>指令组</label>
+          <label>指令组{instructionsLoading ? '（加载中…）' : ''}</label>
           <select
             data-cmd-bind="commandGroup"
             value={command.commandGroup}
             onChange={(e) => {
-              const group = e.target.value;
-              const first = groups[group]?.[0] || command.commandName;
+              const groupCode = e.target.value;
+              const group = instructionGroups.find((item) => item.code === groupCode);
+              const isImported = groupCode === AI_IMPORTED_GROUP_CODE;
+              // 切换指令组时同步把首条指令带入，避免出现「组已选、指令为空」的中间态。
+              const first = isImported ? importedCommands[0] : group?.instructions[0]?.displayName;
               updateNode(command.id, {
-                commandGroup: group,
-                commandName: first,
-                commandCode: splitCommandDisplayName(first).code,
+                commandGroup: groupCode,
+                commandGroupName: isImported ? AI_IMPORTED_GROUP : group?.name ?? '',
+                commandName: first ?? '',
+                commandCode:
+                  group?.instructions[0]?.code ??
+                  (first ? splitCommandDisplayName(first).code : ''),
               } as Partial<FlowNode>);
             }}
           >
-            {optionTags(groupNames, command.commandGroup)}
+            {groupOptions.length === 0 && (
+              <option value="">— 请先在右上角选择目标卫星 —</option>
+            )}
+            {groupOptions.map((item) => (
+              <option
+                key={item.code}
+                value={item.code}
+                selected={item.code === command.commandGroup}
+              >
+                {item.name}
+              </option>
+            ))}
           </select>
         </div>
         <div>
@@ -240,14 +338,30 @@ const PropertyPanel: React.FC = () => {
             data-cmd-bind="commandName"
             value={command.commandName}
             onChange={(e) => {
-              const name = e.target.value;
+              const displayName = e.target.value;
+              // 优先取指令库里的 ins_code：指令名含下划线时 splitCommandDisplayName 可能误切。
+              const matched = instructionGroups
+                .flatMap((group) => group.instructions)
+                .find((item) => item.displayName === displayName);
               updateNode(command.id, {
-                commandName: name,
-                commandCode: splitCommandDisplayName(name).code,
+                commandName: displayName,
+                commandCode: matched ? matched.code : splitCommandDisplayName(displayName).code,
               } as Partial<FlowNode>);
             }}
           >
-            {optionTags(commandList.length ? commandList : [command.commandName], command.commandName)}
+            {commandList.length === 0 && !command.commandName && (
+              <option value="">
+                {groupOptions.length ? '— 请先选择指令组 —' : '— 请先在右上角选择目标卫星 —'}
+              </option>
+            )}
+            {optionTags(
+              commandList.length
+                ? commandList
+                : command.commandName
+                ? [command.commandName]
+                : [],
+              command.commandName,
+            )}
           </select>
         </div>
       </div>
@@ -302,14 +416,14 @@ const PropertyPanel: React.FC = () => {
               label: '恢复单条件',
               onClick: () =>
                 updateNode(command.id, {
-                  monitorConditionConfig: createConditionConfig(),
+                  monitorConditionConfig: createConditionConfig('default', parameterCatalog),
                 } as Partial<FlowNode>),
             },
             {
               label: 'OR / AND 示例',
               onClick: () =>
                 updateNode(command.id, {
-                  monitorConditionConfig: createConditionConfig('orAnd'),
+                  monitorConditionConfig: createConditionConfig('orAnd', parameterCatalog),
                 } as Partial<FlowNode>),
             },
           ]}
