@@ -1,6 +1,11 @@
 import React, { useState } from 'react';
 import { Dropdown, Modal, Form, Input, message } from 'antd';
-import { LogoutOutlined, LockOutlined, UserOutlined } from '@ant-design/icons';
+import {
+  LogoutOutlined,
+  LockOutlined,
+  UserOutlined,
+  ToolOutlined,
+} from '@ant-design/icons';
 import { ProLayout } from '@ant-design/pro-components';
 import { Outlet, history, useLocation } from '@umijs/max';
 import { useAccess, useAuthModel, clearAuth } from '@/app-guard';
@@ -30,6 +35,8 @@ interface RouteMenuItem {
   path: string;
   name: string;
   access?: AccessKey;
+  /** 菜单图标（React 节点），用于侧边栏渲染。 */
+  icon?: React.ReactNode;
   /** 子菜单。存在时该节点作为父级分组展示，子项各自控制 access。 */
   children?: RouteMenuItem[];
 }
@@ -54,6 +61,7 @@ interface RouteMenuItem {
  *   系统配置（仅 admin 可见）
  *     ├─ 部门管理（canManageDepartments）
  *     └─ 用户管理（canUserManage）
+ *   故障处置配置（所有登录用户可见，参考故障处置流程配置设计）
  */
 const routeMenu: RouteMenuItem[] = [
   { path: '/home', name: '首页' },
@@ -96,6 +104,11 @@ const routeMenu: RouteMenuItem[] = [
       { path: '/users', name: '用户管理', access: 'canUserManage' },
     ],
   },
+  {
+    path: '/fault-disposal',
+    name: '故障处置配置',
+    icon: <ToolOutlined />,
+  },
 ];
 
 /** 递归过滤 access：节点 access 不通过则整枝丢弃；父节点无 path，仅做分组。 */
@@ -109,10 +122,10 @@ function filterMenuByAccess(
     if (it.children && it.children.length > 0) {
       const children = filterMenuByAccess(it.children, access);
       if (children.length === 0) continue; // 子项全过滤掉时，整个父组也不显示
-      out.push({ path: it.path, name: it.name, children });
+      out.push({ path: it.path, name: it.name, icon: it.icon, children });
       continue;
     }
-    out.push({ path: it.path, name: it.name });
+    out.push({ path: it.path, name: it.name, icon: it.icon });
   }
   return out;
 }

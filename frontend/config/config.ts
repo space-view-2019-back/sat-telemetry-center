@@ -49,6 +49,9 @@ export default defineConfig({
         // 判读中心（judge）
         { path: '/judge/rules', component: '@/modules/interpretation/JudgeRuleListPage' },
         { path: '/judge/evaluations', component: '@/modules/judge/EvaluationListPage' },
+
+        // 故障处置配置（参考故障处置流程配置设计）
+        { path: '/fault-disposal', component: '@/modules/fault-disposal/FaultDisposalConfig' },
       ],
     },
   ],
