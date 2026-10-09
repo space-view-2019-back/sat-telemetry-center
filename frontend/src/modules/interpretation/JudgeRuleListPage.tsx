@@ -1,10 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import {
+  App,
   Button,
   Empty,
   Form,
   Input,
-  message,
   Modal,
   Pagination,
   Popconfirm,
@@ -34,8 +34,30 @@ import {
   type ListJudgeRulesParams,
   type ListJudgeRulesResult,
 } from '@/platform/services/judgeRule';
-import { listSatellites } from '@/platform/services/interpretation';
+import {
+  flattenSatelliteTree,
+  getSatelliteTree,
+  listSatellites,
+  type PackageListItem,
+  type ParamListItem,
+  type SatelliteListItem,
+} from '@/platform/services/interpretation';
 import RuleDesigner from './RuleDesignerPage';
+
+/**
+ * 父组件预加载的「目标卫星 → 包 → 参数」快照。
+ *
+ * 编辑规则的初始化顺序是硬要求：**先参数、后规则**
+ * （先 GET /platform/satellites/{id}/tree，再 GET /judge/rules/{id}）。
+ * 若顺序颠倒，设计器挂载时 Cascader options 还是空的，
+ * 规则树里的 leftCode 匹配不到参数，会出现「已保存的参数没勾选」的回显假象。
+ * 因此父组件在打开弹窗前先把参数树拉下来，连同规则详情一起交给 RuleDesigner。
+ */
+interface PreloadedSatelliteTree {
+  satelliteId: string;
+  packages: PackageListItem[];
+  params: ParamListItem[];
+}
 
 /**
  * 遥测参数规则管理（列表 + 弹窗版）
@@ -138,11 +160,60 @@ interface EditorState {
   mode: 'create' | 'edit' | 'duplicate';
   ruleId?: string;
   initialRule?: JudgeRule | null;
+  /**
+   * 目标卫星主键 ID（列表行透传）。
+   * 有了它就能在拉规则详情之前先拉参数树，无需再用 satelliteCode 反查。
+   */
+  satelliteId?: string;
+  /** 目标卫星业务编码（列表行透传；satelliteId 不可信时用它反查）。 */
+  satelliteCode?: string;
+}
+
+/**
+ * 预加载目标卫星的参数树（编辑/复制场景）。
+ *
+ * 为什么 ID 要优先从卫星列表反查：b_satellite.id 是雪花 ID，普遍超过 JS 安全整数上限（2^53）。
+ * 后端 judge 列表接口若按 JSON number 下发 satelliteId，JSON.parse 会丢精度
+ * （...728 → ...730），拼出来的 tree URL 是错的 ID —— 轻则 404，重则拉回别的卫星的参数，
+ * 设计器发现数据对不上就再拉一次（表现为 tree 接口被调用 2 次）。
+ * 而 /platform/satellites 列表的 id 本身就是 string，用它拼 URL 才是安全的。
+ *
+ * 兜底：列表里查不到时才用规则自带的 satelliteId，并用返回的 satelliteCode 做一次校验，
+ * 对不上就丢弃这份数据（宁可让设计器自己重拉，也不能把别的卫星的参数灌进去）。
+ */
+async function preloadSatelliteTree(
+  rawId: string | undefined,
+  satelliteCode: string | undefined,
+  satellites: SatelliteListItem[],
+): Promise<PreloadedSatelliteTree | null> {
+  const code = (satelliteCode ?? '').trim();
+  const idFromList = code
+    ? satellites.find((s) => s.satelliteCode === code)?.id ?? ''
+    : '';
+  const id = idFromList || (rawId ?? '').trim();
+  if (!id) return null;
+  try {
+    const tree = await getSatelliteTree(id);
+    if (code && tree.satelliteCode && tree.satelliteCode !== code) return null;
+    return {
+      satelliteId: String(tree.satelliteId ?? id),
+      ...flattenSatelliteTree(tree),
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** 基本信息回填种子（新增 / 编辑 / 复制三种场景统一形态）。 */
+interface RuleBasicInfo {
+  ruleCode?: string;
+  ruleName?: string;
+  satelliteCode?: string;
 }
 
 interface BasicFieldsProps {
   form: any; // antd FormInstance
-  initial: JudgeRule | null;
+  initial: RuleBasicInfo | null;
   /**
    * 弹窗场景下 RuleDesigner 通过 onSatelliteCodeChange 把当前卫星 code 抛过来，
    * BasicFields 同步展示；当 BasicFields 内部用户主动换卫星时，再通过 onSatelliteCodeChange
@@ -150,6 +221,13 @@ interface BasicFieldsProps {
    */
   satelliteCode: string;
   onSatelliteCodeChange: (code: string) => void;
+  /**
+   * 父组件预加载好的卫星列表（弹窗场景）。
+   *
+   * 给了就不再自己请求 /platform/satellites：否则编辑一次规则会打 3 次该接口
+   * （父组件解析 ID 一次 + BasicFields 一次 + RuleDesigner 一次）。
+   */
+  satellites?: SatelliteListItem[];
 }
 
 /**
@@ -167,13 +245,27 @@ const BasicFields: React.FC<BasicFieldsProps> = ({
   initial,
   satelliteCode,
   onSatelliteCodeChange,
+  satellites,
 }) => {
-  // 卫星下拉需要 listSatellites 数据；按需懒加载。
+  // 用 App context 里的 message（能吃到动态主题），避免 antd 静态方法告警。
+  const { message } = App.useApp();
+  // 卫星下拉需要 listSatellites 数据；父组件给了就直接用，否则按需懒加载。
   const [satOptions, setSatOptions] = useState<
     Array<{ value: string; label: string }>
   >([]);
   const [satLoading, setSatLoading] = useState(false);
   useEffect(() => {
+    // 父组件已预加载：复用同一份数据，不再自己发一次 /platform/satellites。
+    if (satellites) {
+      setSatOptions(
+        satellites.map((s) => ({
+          value: s.satelliteCode,
+          label: `${s.satelliteName}（${s.satelliteCode}）`,
+        })),
+      );
+      setSatLoading(false);
+      return;
+    }
     let alive = true;
     setSatLoading(true);
     listSatellites({ page: 1, page_size: 500 })
@@ -190,7 +282,7 @@ const BasicFields: React.FC<BasicFieldsProps> = ({
     return () => {
       alive = false;
     };
-  }, []);
+  }, [satellites]);
 
   // 重构：删除本地 localSatCode（之前的 useState 初值陷阱 + useEffect 同步链条是 bug 温床）。
   // 直接用 props.satelliteCode 作为 Select 的受控 value，并由父组件 JudgeRuleListPage 通过
@@ -277,6 +369,8 @@ const BasicFields: React.FC<BasicFieldsProps> = ({
 // =============================================================
 
 const JudgeRuleListPage: React.FC = () => {
+  // 用 App context 里的 message（能吃到动态主题），避免 antd 静态方法告警。
+  const { message } = App.useApp();
   // 筛选 + 分页
   const [keyword, setKeyword] = useState('');
   const [statusFilter, setStatusFilter] = useState<JudgeRuleStatus | 'ALL'>('ALL');
@@ -344,6 +438,21 @@ const JudgeRuleListPage: React.FC = () => {
   // 双方任一侧变更都会通过回调写到这里。
   const [editorSatelliteCode, setEditorSatelliteCode] = useState<string>('');
 
+  // 打开弹窗前预加载的卫星参数树（编辑场景，保证「先参数、后规则」的初始化顺序）。
+  const [preloadedTree, setPreloadedTree] = useState<PreloadedSatelliteTree | null>(null);
+
+  // 弹窗内共用的卫星列表：父组件只拉一次 /platform/satellites，
+  // 再分发给 BasicFields（下拉选项）和 RuleDesigner（code → id 反查），
+  // 避免三方各拉一次。
+  const [editorSatellites, setEditorSatellites] = useState<SatelliteListItem[]>([]);
+
+  // 基本信息回填种子。
+  // 之所以不用 basicForm.resetFields()/setFieldsValue()：弹窗未打开时 Form 元素尚未挂载，
+  // 此时操作 form 实例会触发 antd 告警
+  // "Instance created by `useForm` is not connected to any Form element"。
+  // 改为把值作为 initialValues 种子交给 BasicFields，由它挂载/重挂载时自行回填。
+  const [basicInfoSeed, setBasicInfoSeed] = useState<RuleBasicInfo | null>(null);
+
   // 切换卫星后清空业务条件组的版本号：每次 +1，RuleDesigner 的 key 与 initialRuleTree
   // 会随 version 变化重建内部 ruleTree 为空占位组。
   // 设计要点：
@@ -359,6 +468,8 @@ const JudgeRuleListPage: React.FC = () => {
   const onSatelliteCodeChange = (c: string) => {
     setEditorSatelliteCode(c);
     latestTreeRef.current = null;
+    // 换卫星 = 预加载的参数树作废：RuleDesigner 会按新 satelliteCode 重新拉树。
+    setPreloadedTree(null);
     setTreeResetVersion((v) => v + 1);
   };
 
@@ -371,59 +482,99 @@ const JudgeRuleListPage: React.FC = () => {
     setEditorSatelliteCode(editor.initialRule?.satelliteCode ?? '');
   }, [editor.open, editor.initialRule]);
 
+  /**
+   * 打开编辑器（新增 / 编辑）。
+   *
+   * 初始化顺序（硬要求）：
+   *   0. 先加载卫星列表 GET /platform/satellites（全弹窗共用一份，只拉一次）；
+   *   1. 再加载目标卫星的参数信息 GET /platform/satellites/{id}/tree；
+   *   2. 参数就位后再加载规则信息 GET /judge/rules/{id}；
+   *   3. 三者都就绪才打开弹窗，RuleDesigner 首帧即可完整回显条件树。
+   *
+   * 颠倒顺序的后果：设计器挂载时 Cascader options 为空，规则树的 leftCode
+   * 匹配不到参数，表现为「参数没勾选 / 设定值没填入」，需要靠事后重建规则树补救。
+   */
   const openEditor = async (state: EditorState) => {
-    let initial: JudgeRule | null = null;
-    if (state.ruleId) {
+    const hideLoading = message.loading('正在加载卫星参数与规则信息…', 0);
+    try {
+      // ---- 阶段 0：拉一次卫星列表（BasicFields / RuleDesigner 复用，避免各拉一次） ----
+      let sats: SatelliteListItem[] = [];
       try {
-        initial = await getJudgeRule(state.ruleId);
+        const resp = await listSatellites({ page: 1, page_size: 500 });
+        sats = resp.list || [];
       } catch (e: any) {
-        message.error(e?.message ?? '加载规则详情失败');
-        return;
+        message.error(e?.message ?? '加载卫星列表失败');
       }
-      if (!initial) {
-        message.error('规则不存在');
-        return;
+      setEditorSatellites(sats);
+
+      // ---- 阶段 1：先拉参数树 ----
+      const preloaded = await preloadSatelliteTree(
+        state.satelliteId,
+        state.satelliteCode,
+        sats,
+      );
+      // 预加载失败不阻断流程：放行到阶段 2，RuleDesigner 内部会自行按 satelliteCode 兜底再拉一次。
+      setPreloadedTree(preloaded);
+
+      // ---- 阶段 2：参数就绪后再拉规则详情 ----
+      let initial: JudgeRule | null = null;
+      if (state.ruleId) {
+        try {
+          initial = await getJudgeRule(state.ruleId);
+        } catch (e: any) {
+          message.error(e?.message ?? '加载规则详情失败');
+          return;
+        }
+        if (!initial) {
+          message.error('规则不存在');
+          return;
+        }
+        // 回显失败的明确信号：rule 字段拿到了，但 ruleTree 是 null。
+        // 这意味着后端 200 但 draftRuleTree 字段缺失/损坏 —— 真正的回显失败。
+        // 给用户一个选择：「以空白模板打开」进入弹窗用默认空条件组重新编辑。
+        if (!initial.ruleTree) {
+          Modal.confirm({
+            title: '规则条件树回显失败',
+            content:
+              '后端未返回有效的条件树（可能后端服务版本不一致或数据损坏）。是否以空白模板打开编辑器重新编辑该规则？',
+            okText: '以空白模板打开',
+            cancelText: '取消',
+            onOk: () => {
+              // 条件树没了，但基本信息还在：继续回填，用户只需重搭条件。
+              setBasicInfoSeed({
+                ruleCode: initial?.ruleCode ?? '',
+                ruleName: initial?.ruleName ?? '',
+                satelliteCode: initial?.satelliteCode ?? '',
+              });
+              // initialRule 为 null → RuleDesigner 走默认空占位组；
+              // editor.ruleId 保留以便后续 submitEditor 走 updateJudgeRuleApi
+              // （后端 UpdateRule 不会改 rule_code，因此保留原始编码）。
+              setEditor({ ...state, initialRule: null });
+            },
+          });
+          return;
+        }
       }
-      // 回显失败的明确信号：rule 字段拿到了，但 ruleTree 是 null。
-      // 这意味着后端 200 但 draftRuleTree 字段缺失/损坏 —— 真正的回显失败。
-      // 给用户一个选择：「以空白模板打开」进入弹窗用默认空条件组重新编辑。
-      if (!initial.ruleTree) {
-        Modal.confirm({
-          title: '规则条件树回显失败',
-          content:
-            '后端未返回有效的条件树（可能后端服务版本不一致或数据损坏）。是否以空白模板打开编辑器重新编辑该规则？',
-          okText: '以空白模板打开',
-          cancelText: '取消',
-          onOk: () => {
-            basicForm.resetFields();
-            basicForm.setFieldsValue({
-              ruleCode: initial?.ruleCode ?? '',
-              ruleName: initial?.ruleName ?? '',
-              satelliteCode: initial?.satelliteCode ?? '',
-            });
-            // initialRule 为 null → RuleDesigner 走默认空占位组；
-            // editor.ruleId 保留以便后续 submitEditor 走 updateJudgeRuleApi
-            // （后端 UpdateRule 不会改 rule_code，因此保留原始编码）。
-            setEditor({ ...state, initialRule: null });
-          },
-        });
-        return;
-      }
+      // 基本信息交给 BasicFields 的 initialValues 回填（见 basicInfoSeed 注释）。
+      setBasicInfoSeed({
+        ruleCode: initial?.ruleCode ?? '',
+        ruleName: initial?.ruleName ?? '',
+        satelliteCode: initial?.satelliteCode ?? '',
+      });
+      // 注：不再手动设置 latestTreeRef.current。RuleDesigner 通过 initialRuleTree 注入内部 state，
+      // 并在挂载时通过 onTreeChange 回调把当前 tree 同步到 ref —— 后续用户编辑会持续同步最新值。
+      setEditor({ ...state, initialRule: initial });
+    } finally {
+      hideLoading();
     }
-    basicForm.resetFields();
-    basicForm.setFieldsValue({
-      ruleCode: initial?.ruleCode ?? '',
-      ruleName: initial?.ruleName ?? '',
-      satelliteCode: initial?.satelliteCode ?? '',
-    });
-    // 注：不再手动设置 latestTreeRef.current。RuleDesigner 通过 initialRuleTree 注入内部 state，
-    // 并在挂载时通过 onTreeChange 回调把当前 tree 同步到 ref —— 后续用户编辑会持续同步最新值。
-    setEditor({ ...state, initialRule: initial });
   };
 
   const closeEditor = () => {
     setEditor({ open: false, mode: 'create' });
     latestTreeRef.current = null;
+    setPreloadedTree(null);
+    setBasicInfoSeed(null);
+    setEditorSatellites([]);
   };
 
   const submitEditor = async (status: JudgeRuleStatus) => {
@@ -615,7 +766,16 @@ const JudgeRuleListPage: React.FC = () => {
           <Button
             size="small"
             type="link"
-            onClick={() => openEditor({ open: true, mode: 'edit', ruleId: r.id })}
+            onClick={() =>
+              openEditor({
+                open: true,
+                mode: 'edit',
+                ruleId: r.id,
+                // 列表行已带 satellite_id：打开弹窗前先按它拉参数树，保证「先参数、后规则」。
+                satelliteId: r.satelliteId,
+                satelliteCode: r.satelliteCode,
+              })
+            }
           >
             编辑
           </Button>
@@ -815,11 +975,12 @@ const JudgeRuleListPage: React.FC = () => {
           // 覆盖 antd Modal 默认容器样式
           maxWidth: 'none',
         }}
-        maskStyle={{
-          background: 'rgba(15,23,42,.52)',
-          backdropFilter: 'blur(5px)',
-        }}
         styles={{
+          // 自定义遮罩底色 + backdrop-filter 模糊（antd v5 起 maskStyle 已废弃，统一走 styles）
+          mask: {
+            background: 'rgba(15,23,42,.52)',
+            backdropFilter: 'blur(5px)',
+          },
           // 外壳（.ant-modal-content）：HTML .modal-shell 高度
           content: {
             padding: 0,
@@ -829,40 +990,54 @@ const JudgeRuleListPage: React.FC = () => {
             boxShadow: '0 30px 80px rgba(15,23,42,.3)',
             overflow: 'hidden',
             height: 'calc(100vh - 32px)',
+            // 纵向 flex：头部 / 主体 / 底部操作栏三段，主体吃掉剩余高度。
+            // 比写死 calc() 更稳：头部实际高度变化时不会把底部操作栏挤出可视区。
+            display: 'flex',
+            flexDirection: 'column',
           },
           header: {
+            flex: '0 0 auto',
             padding: '14px 18px',
             borderBottom: '1px solid var(--line, #dfe5ee)',
             background: 'rgba(255,255,255,.96)',
             margin: 0,
           },
-          // body：减去 56px 标题栏高度 = 实际滚动区，与 HTML .modal-scroll 对齐
+          // body：吃掉除头部 / 底部操作栏之外的全部高度（minHeight:0 才允许收缩滚动）
           body: {
+            flex: 1,
+            minHeight: 0,
             padding: 0,
-            height: 'calc(100vh - 32px - 56px)',
+          },
+          // 操作栏：关闭 / 保存草稿 / 发布规则 统一靠右下角
+          footer: {
+            flex: '0 0 auto',
+            margin: 0,
+            padding: '12px 18px',
+            borderTop: '1px solid var(--line, #dfe5ee)',
+            background: 'rgba(255,255,255,.96)',
           },
         }}
         destroyOnClose
         maskClosable={false}
         onCancel={closeEditor}
-        footer={null}
         title={
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16 }}>
-            <div>
-              <h2 style={{ margin: '0 0 5px', fontSize: 19 }}>{editorTitle}</h2>
-              <p style={{ margin: 0, color: '#667085', fontSize: 12 }}>
-                {editor.mode === 'edit' && editor.initialRule
-                  ? `正在编辑：${editor.initialRule.ruleName}（${editor.initialRule.ruleCode}）`
-                  : '填写基本信息，并通过条件组组合判读逻辑。'}
-              </p>
-            </div>
-            <Space>
-              <Button onClick={closeEditor}>关闭</Button>
-              <Button onClick={() => submitEditor('DRAFT')}>保存草稿</Button>
-              <Button type="primary" onClick={() => submitEditor('PUBLISHED')}>
-                发布规则
-              </Button>
-            </Space>
+          <div>
+            <h2 style={{ margin: '0 0 5px', fontSize: 19 }}>{editorTitle}</h2>
+            <p style={{ margin: 0, color: '#667085', fontSize: 12 }}>
+              {editor.mode === 'edit' && editor.initialRule
+                ? `正在编辑：${editor.initialRule.ruleName}（${editor.initialRule.ruleCode}）`
+                : '填写基本信息，并通过条件组组合判读逻辑。'}
+            </p>
+          </div>
+        }
+        // 操作按钮统一放右下角（关闭 / 保存草稿 / 发布规则）
+        footer={
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+            <Button onClick={closeEditor}>关闭</Button>
+            <Button onClick={() => submitEditor('DRAFT')}>保存草稿</Button>
+            <Button type="primary" onClick={() => submitEditor('PUBLISHED')}>
+              发布规则
+            </Button>
           </div>
         }
       >
@@ -893,9 +1068,11 @@ const JudgeRuleListPage: React.FC = () => {
               <BasicFields
                 key={`bf-${editor.ruleId ?? 'new'}-${editorSatelliteCode || 'none'}`}
                 form={basicForm}
-                initial={editor.initialRule ?? null}
+                initial={basicInfoSeed}
                 satelliteCode={editorSatelliteCode}
                 onSatelliteCodeChange={onSatelliteCodeChange}
+                // 复用父组件拉好的卫星列表；为空表示还没拉到，交给组件自己兜底拉一次。
+                satellites={editorSatellites.length > 0 ? editorSatellites : undefined}
               />
             </div>
 
@@ -914,12 +1091,20 @@ const JudgeRuleListPage: React.FC = () => {
                   : undefined
               }
               initialSatelliteCode={editorSatelliteCode}
+              // 编辑场景：把「先于规则详情」加载好的参数树注入，设计器首帧即可完整回显。
+              initialSatelliteId={preloadedTree?.satelliteId}
+              initialPackages={preloadedTree?.packages}
+              initialParams={preloadedTree?.params}
+              // 复用父组件拉好的卫星列表，设计器不再自己请求 /platform/satellites。
+              initialSatellites={editorSatellites.length > 0 ? editorSatellites : undefined}
               onSatelliteCodeChange={(c) => {
                 setEditorSatelliteCode(c);
                 // 同步给 BasicFields（让表单值与下拉同步）
                 basicForm.setFieldsValue({ satelliteCode: c });
                 // 用户从 RuleDesigner 侧切换卫星时同样清空业务条件组。
                 latestTreeRef.current = null;
+                // 预加载的参数树属于旧卫星，作废后由设计器按新 code 重新拉取。
+                setPreloadedTree(null);
                 setTreeResetVersion((v) => v + 1);
               }}
               onTreeChange={(tree) => {

@@ -200,8 +200,8 @@ export async function listSatellites(
 /**
  * 分页拉取全部卫星（用于下拉选择场景，避免受 page_size 上限影响）。
  *
- * 后端 /platform/satellites 默认 page_size = 20，前端单次拉 200 / 500 仍可能截断；
- * 这里循环拉取直到最后一页，保证 Select / 级联选项拿到全量。
+ * 后端 /platform/satellites 的 page_size 上限为 500（超过则夹断到 500）；
+ * 这里仍循环拉取直到最后一页，保证卫星数超过 500 时 Select / 级联选项也能拿到全量。
  */
 export async function listAllSatellites(
   pageSize = 500,
@@ -259,6 +259,65 @@ export async function getSatelliteTree(
     url: `/api/v1/platform/satellites/${id}/tree`,
     method: 'GET',
   });
+}
+
+/**
+ * 把 /platform/satellites/{id}/tree 的响应摊平成「包列表 + 参数列表」。
+ *
+ * 规则：
+ *   - 包：按接口原顺序输出；
+ *   - 参数：按 paraCode 升序（字典序），同 code 出现在多个包时保留首条；
+ *
+ * 抽成公共函数的原因：编辑规则时父组件会**先**预加载参数树、**后**加载规则详情，
+ * 摊平逻辑必须与 RuleDesigner 内部完全一致，否则两边的 Cascader 选项会出现差异。
+ */
+export function flattenSatelliteTree(tree: SatelliteTreeResp): {
+  packages: PackageListItem[];
+  params: ParamListItem[];
+} {
+  const rawPackages = tree.packages || [];
+  const packages: PackageListItem[] = rawPackages.map((p) => ({
+    id: String(p.id),
+    satelliteId: String(tree.satelliteId),
+    satelliteCode: tree.satelliteCode,
+    packageName: p.packageName,
+    packageCode: p.packageCode,
+    source: p.source,
+    paramCount: p.paramCount,
+    createAt: p.createAt,
+    updateAt: p.updateAt,
+  }));
+
+  const allParams: ParamListItem[] = [];
+  rawPackages.forEach((p) => {
+    (p.params || []).forEach((param) => {
+      allParams.push({
+        id: String(param.id),
+        satelliteId: String(tree.satelliteId),
+        packageId: String(p.id),
+        paraName: param.paraName,
+        paraCode: param.paraCode,
+        paraType: param.paraType,
+        procId: param.procId,
+        procDesc: param.procDesc,
+        source: param.source,
+        createAt: param.createAt,
+        updateAt: param.updateAt,
+      });
+    });
+  });
+
+  allParams.sort((a, b) => (a.paraCode < b.paraCode ? -1 : a.paraCode > b.paraCode ? 1 : 0));
+  const seen = new Set<string>();
+  const params: ParamListItem[] = [];
+  allParams.forEach((p) => {
+    if (!seen.has(p.paraCode)) {
+      seen.add(p.paraCode);
+      params.push(p);
+    }
+  });
+
+  return { packages, params };
 }
 
 export interface PackageListItem {
@@ -382,6 +441,7 @@ export async function listInstructionGroups(
 export interface InstructionListItem {
   id: string;
   satelliteId: string;
+  satelliteCode: string;
   insGroupId: string;
   insGroupName: string;
   insGroupCode: string;

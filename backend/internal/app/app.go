@@ -197,7 +197,7 @@ func Run() error {
 		jSvc := judge.NewService(jRepo, jParamRepo, jSatRepo)
 
 		// Redis 状态 + 倒排索引
-		jStore, storeErr := state.NewRedisStore(rdb, 24*time.Hour, 10*time.Minute)
+		jStore, storeErr := state.NewRedisStore(rdb, 24*time.Hour)
 		if storeErr != nil {
 			loggr.Warn("judge state store init failed", "err", storeErr)
 		}
@@ -205,7 +205,7 @@ func Run() error {
 		jSnap := judgesnap.NewRedisBuilder(jStore)
 		jRuleCache := cache.NewRuleCache(15 * time.Minute)
 		jProgCache := cache.NewProgramCache(time.Hour, 1024)
-		jEngine := judge.NewEngine(jRepo, jStore, jIndex, jSnap, jRuleCache, jProgCache)
+		jEngine := judge.NewEngine(jRepo, jStore, jIndex, jSnap, jRuleCache, jProgCache, loggr)
 
 		// 启动 Outbox dispatcher（异步）
 		jDispatcher := outbox.NewDispatcher(jRepo, jIndex, 3*time.Second, 50)
@@ -215,21 +215,19 @@ func Run() error {
 			}
 		}()
 
-		// 接入 interpretation：参数数据成功入库后异步触发判读
-		if interpSvc != nil {
-			interpSvc.SetJudgeHook(func(ctx context.Context, ev struct {
-				EventID       string
-				TenantID      string
-				DeviceID      string
-				ParameterCode string
-				Value         float64
-				Quality       string
-				Sequence      int64
-				SampleTime    int64
-				ReceiveTime   int64
-				TraceID       string
-			}) error {
-				return jEngine.HandleDataEvent(ctx, judgeDataEvent(ev))
+		// 接入 interpretation：参数数据成功入库后分两步走判读
+		//   1. 同步：最新遥测参数写入 Redis（judge:param:{tenant}:{satellite}:{code}）
+		//   2. 异步：命中规则缓存才取依赖参数最新值判读并入库
+		if interpSvc != nil && storeErr == nil {
+			interpSvc.SetStateHook(func(ctx context.Context, evs []interpJudgeEvent) ([]bool, error) {
+				des := make([]judgemodel.DataEvent, 0, len(evs))
+				for _, ev := range evs {
+					des = append(des, judgeDataEvent(ev))
+				}
+				return jEngine.SyncParamStates(ctx, des)
+			})
+			interpSvc.SetJudgeHook(func(ctx context.Context, ev interpJudgeEvent) error {
+				return jEngine.JudgeEvent(ctx, judgeDataEvent(ev))
 			})
 		}
 
@@ -308,6 +306,10 @@ func Run() error {
 
 	if syncScheduler != nil {
 		_ = syncScheduler.Stop(context.Background())
+	}
+	// 判读中心：取消后台 context 并等待异步建表 / 判读任务收尾。
+	if interpSvc != nil {
+		interpSvc.Shutdown()
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -431,8 +433,11 @@ func hostnameNodeID() int64 {
 	return int64(h.Sum64() & 0xFFFF) // mask to 16 bits
 }
 
-// judgeDataEvent 把 interpretation 注入的简化事件转成 judge.model.DataEvent。
-func judgeDataEvent(ev struct {
+// interpJudgeEvent 与 interpretation.judgeEvent 完全同形的本地别名。
+//
+// 目的与 judgeDataEvent 一致：让 app 在装配期完成跨模块接线，
+// 而 interpretation 与 judge 两个业务模块互不直接依赖。
+type interpJudgeEvent = struct {
 	EventID       string
 	TenantID      string
 	DeviceID      string
@@ -443,7 +448,10 @@ func judgeDataEvent(ev struct {
 	SampleTime    int64
 	ReceiveTime   int64
 	TraceID       string
-}) judgemodel.DataEvent {
+}
+
+// judgeDataEvent 把 interpretation 注入的简化事件转成 judge.model.DataEvent。
+func judgeDataEvent(ev interpJudgeEvent) judgemodel.DataEvent {
 	q := judgeModelQuality(ev.Quality)
 	return judgemodel.DataEvent{
 		EventID:        ev.EventID,

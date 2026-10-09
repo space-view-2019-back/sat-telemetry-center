@@ -161,9 +161,6 @@ func (s *Scheduler) runOnceOrSkip(stop <-chan struct{}, isFirst bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
 
-	// 调试：直接跑首次同步，不走跳过逻辑
-	fmt.Println("[DEBUG-Scheduler] running first sync unconditionally")
-
 	if err := s.svc.SchedulerRun(ctx); err != nil {
 		s.reportError(err)
 	} else {

@@ -240,46 +240,100 @@ func hostNotInValues(params ...any) (any, error) {
 }
 
 // ==============================
-// 趋势类（TODO：本期占位实现）
+// 趋势类
 // ==============================
-
-// hostIncreasing increasing(value) → bool
 //
-// TODO：接入历史窗口。判读模型目前没有窗口概念，按"永远 true"实现，
-// 即「只要当前值可读，趋势视为递增」（语义弱；待后续接历史采样）。
-func hostIncreasing(params ...any) (any, error) {
-	if _, err := resolveNumber(params[0]); err != nil {
-		return nil, err
+// 语义：拿「本次遥测值」与该参数「上一帧历史值」比对。
+// 历史值来自 JudgeValue.Previous*（快照构建时从参数状态中一并取出）。
+// 没有历史值时（该参数首次出现）无法判定趋势，返回 false。
+
+// requireHistory 取出参与比对的历史值；无历史值时返回 UnknownError，
+// 让调用方得到 UNKNOWN 而不是误判为 PASS/FAIL。
+func requireHistory(v model.JudgeValue) (float64, error) {
+	if !v.PreviousExists {
+		return 0, &UnknownError{
+			ReasonCode:    "HISTORY_VALUE_MISSING",
+			ParameterCode: v.ParameterCode,
+			Message:       "no previous value to compare",
+		}
 	}
-	return true, nil
+	if math.IsNaN(v.PreviousValue) || math.IsInf(v.PreviousValue, 0) {
+		return 0, fmt.Errorf("previous value of %s is not finite", v.ParameterCode)
+	}
+	return v.PreviousValue, nil
 }
 
-// hostDecreasing decreasing(value) → bool
-//
-// TODO：接入历史窗口。占位实现：永远 true（理由同 hostIncreasing）。
-func hostDecreasing(params ...any) (any, error) {
-	if _, err := resolveNumber(params[0]); err != nil {
+// hostIncreasing increasing(value) → bool：本次值 > 上一帧值。
+func hostIncreasing(params ...any) (any, error) {
+	jv, cur, err := valueAndOperand(params[0])
+	if err != nil {
 		return nil, err
 	}
-	return true, nil
+	prev, err := requireHistory(jv)
+	if err != nil {
+		return nil, err
+	}
+	return cur > prev, nil
+}
+
+// hostDecreasing decreasing(value) → bool：本次值 < 上一帧值。
+func hostDecreasing(params ...any) (any, error) {
+	jv, cur, err := valueAndOperand(params[0])
+	if err != nil {
+		return nil, err
+	}
+	prev, err := requireHistory(jv)
+	if err != nil {
+		return nil, err
+	}
+	return cur < prev, nil
 }
 
 // ==============================
 // 更新类
 // ==============================
 
-// hostUpdate update(value) → true（无条件）
+// hostUpdate update(value) → bool：本次值相对上一帧发生了变化。
+//
+// 无历史值时视为「已更新」（首帧即为一次更新）。
 func hostUpdate(params ...any) (any, error) {
-	if _, err := resolveNumber(params[0]); err != nil {
+	jv, cur, err := valueAndOperand(params[0])
+	if err != nil {
 		return nil, err
 	}
-	return true, nil
+	if !jv.PreviousExists {
+		return true, nil
+	}
+	return cur != jv.PreviousValue, nil
 }
 
-// hostSkipUpdate skip_update(value) → false（无条件）
+// hostSkipUpdate skip_update(value) → bool：本次值相对上一帧没有变化。
+//
+// 与 update 互补；无历史值时视为「非未更新」（即已更新），返回 false。
 func hostSkipUpdate(params ...any) (any, error) {
-	if _, err := resolveNumber(params[0]); err != nil {
+	jv, cur, err := valueAndOperand(params[0])
+	if err != nil {
 		return nil, err
 	}
-	return false, nil
+	if !jv.PreviousExists {
+		return false, nil
+	}
+	return cur == jv.PreviousValue, nil
+}
+
+// valueAndOperand 同时取出 JudgeValue 本体与其数值。
+//
+// 趋势类 / 更新类既需要数值做比较，也需要 JudgeValue 里的历史值；
+// 直接传 float64 常量时没有历史值可比对。
+func valueAndOperand(v any) (model.JudgeValue, float64, error) {
+	jv, ok := v.(model.JudgeValue)
+	if !ok {
+		return model.JudgeValue{}, 0, fmt.Errorf(
+			"trend/update operator requires a parameter slot, got %T", v)
+	}
+	n, err := requireJudgeValue(jv)
+	if err != nil {
+		return model.JudgeValue{}, 0, err
+	}
+	return jv, n, nil
 }
