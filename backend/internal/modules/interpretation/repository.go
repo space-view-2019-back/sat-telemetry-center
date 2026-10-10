@@ -710,15 +710,16 @@ func (r *Repository) ListInstructionGroups(ctx context.Context, q InstructionGro
 
 // InstructionListRow 指令列表行（含指令组信息）。
 type InstructionListRow struct {
-	ID           int64     `db:"id"`
-	SatelliteID  int64     `db:"satellite_id"`
-	InsGroupID   int64     `db:"ins_group_id"`
-	InsGroupName string    `db:"ins_group_name"`
-	InsGroupCode string    `db:"ins_group_code"`
-	InsName      string    `db:"ins_name"`
-	InsCode      string    `db:"ins_code"`
-	CreateAt     time.Time `db:"create_at"`
-	UpdateAt     time.Time `db:"update_at"`
+	ID            int64     `db:"id"`
+	SatelliteID   int64     `db:"satellite_id"`
+	SatelliteCode string    `db:"satellite_code"`
+	InsGroupID    int64     `db:"ins_group_id"`
+	InsGroupName  string    `db:"ins_group_name"`
+	InsGroupCode  string    `db:"ins_group_code"`
+	InsName       string    `db:"ins_name"`
+	InsCode       string    `db:"ins_code"`
+	CreateAt      time.Time `db:"create_at"`
+	UpdateAt      time.Time `db:"update_at"`
 }
 
 // ListInstructions 指令分页列表。
@@ -765,10 +766,11 @@ func (r *Repository) ListInstructions(ctx context.Context, q InstructionListReq)
 		return nil, 0, err
 	}
 
-	listSQL := `SELECT i.id, i.satellite_id, i.ins_group_id, g.ins_group_name, g.ins_group_code,
+	listSQL := `SELECT i.id, i.satellite_id, s.satellite_code, i.ins_group_id, g.ins_group_name, g.ins_group_code,
 	                   i.ins_name, i.ins_code, i.create_at, i.update_at
 	              FROM b_instruction i
 	              LEFT JOIN b_instruction_group g ON g.id = i.ins_group_id
+	              LEFT JOIN b_satellite s ON s.id = i.satellite_id
 	             WHERE ` + clause + `
 	          ORDER BY i.id DESC
 	             LIMIT $` + itoa(idx) + ` OFFSET $` + itoa(idx+1)

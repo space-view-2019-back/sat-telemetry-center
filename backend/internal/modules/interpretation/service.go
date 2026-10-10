@@ -1190,15 +1190,16 @@ func (s *Service) ListInstructions(ctx context.Context, q InstructionListReq) (*
 	list := make([]InstructionListItem, 0, len(rows))
 	for _, r := range rows {
 		list = append(list, InstructionListItem{
-			ID:           strconv.FormatInt(r.ID, 10),
-			SatelliteID:  strconv.FormatInt(r.SatelliteID, 10),
-			InsGroupID:   strconv.FormatInt(r.InsGroupID, 10),
-			InsGroupName: r.InsGroupName,
-			InsGroupCode: r.InsGroupCode,
-			InsName:      r.InsName,
-			InsCode:      r.InsCode,
-			CreateAt:     r.CreateAt,
-			UpdateAt:     r.UpdateAt,
+			ID:            strconv.FormatInt(r.ID, 10),
+			SatelliteID:   strconv.FormatInt(r.SatelliteID, 10),
+			SatelliteCode: r.SatelliteCode,
+			InsGroupID:    strconv.FormatInt(r.InsGroupID, 10),
+			InsGroupName:  r.InsGroupName,
+			InsGroupCode:  r.InsGroupCode,
+			InsName:       r.InsName,
+			InsCode:       r.InsCode,
+			CreateAt:      r.CreateAt,
+			UpdateAt:      r.UpdateAt,
 		})
 	}
 	return &InstructionListResp{

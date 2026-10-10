@@ -382,6 +382,7 @@ export async function listInstructionGroups(
 export interface InstructionListItem {
   id: string;
   satelliteId: string;
+  satelliteCode: string;
   insGroupId: string;
   insGroupName: string;
   insGroupCode: string;

@@ -328,15 +328,16 @@ type InstructionGroupListResp struct {
 
 // InstructionListItem 指令列表项。
 type InstructionListItem struct {
-	ID           string    `json:"id"`
-	SatelliteID  string    `json:"satelliteId"`
-	InsGroupID   string    `json:"insGroupId"`
-	InsGroupName string    `json:"insGroupName"`
-	InsGroupCode string    `json:"insGroupCode"`
-	InsName      string    `json:"insName"`
-	InsCode      string    `json:"insCode"`
-	CreateAt     time.Time `json:"createAt"`
-	UpdateAt     time.Time `json:"updateAt"`
+	ID            string    `json:"id"`
+	SatelliteID   string    `json:"satelliteId"`
+	SatelliteCode string    `json:"satelliteCode"`
+	InsGroupID    string    `json:"insGroupId"`
+	InsGroupName  string    `json:"insGroupName"`
+	InsGroupCode  string    `json:"insGroupCode"`
+	InsName       string    `json:"insName"`
+	InsCode       string    `json:"insCode"`
+	CreateAt      time.Time `json:"createAt"`
+	UpdateAt      time.Time `json:"updateAt"`
 }
 
 // InstructionListResp 指令列表响应。
