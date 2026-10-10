@@ -736,7 +736,6 @@ func (r *Repository) ListInstructions(ctx context.Context, q InstructionListReq)
 	                   i.ins_group_id, COALESCE(g.ins_group_name, '') AS ins_group_name,
 	                   COALESCE(g.ins_group_code, '') AS ins_group_code,
 	                   i.ins_name, i.ins_code, i.create_at, i.update_at
-	                   i.ins_name, i.ins_code, i.create_at, i.update_at
 	              FROM b_instruction i
 	              LEFT JOIN b_instruction_group g ON g.id = i.ins_group_id
 	              LEFT JOIN b_satellite s ON s.id = i.satellite_id
