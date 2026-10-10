@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Alert,
+  App,
   Button,
   Cascader,
   Input,
@@ -9,16 +10,15 @@ import {
   Tag,
   Tooltip,
   Typography,
-  message,
 } from 'antd';
 import { PageContainer } from '@ant-design/pro-components';
 import {
+  flattenSatelliteTree,
   getSatelliteTree,
   listSatellites,
   type ParamListItem,
   type PackageListItem,
   type SatelliteListItem,
-  type SatelliteTreePackageNode,
 } from '@/platform/services/interpretation';
 
 /**
@@ -537,6 +537,29 @@ export interface RuleDesignerProps {
    */
   initialSatelliteCode?: string;
   /**
+   * 初始卫星主键 ID（编辑场景父组件注入）。
+   *
+   * 初始化顺序约定：**参数信息必须先于规则信息就位**（父组件负责保证：
+   * 先 GET /platform/satellites/{id}/tree，再 GET /judge/rules/{id}）。
+   * 因此父组件会把预加载好的「包 → 参数」一并注入，本组件挂载时 Cascader
+   * options 已是完整集合，规则树的 leftCode 能一次性正确回显，
+   * 不再需要「参数就绪后再重建一次 ruleTree」的回显校正。
+   *
+   * 未注入（新增 / 复制 / 切换卫星）时，本组件自行按 satelliteCode 反查 id 再拉树。
+   */
+  initialSatelliteId?: string;
+  /** 父组件预加载的遥测包列表（与 initialSatelliteId 配套）。 */
+  initialPackages?: PackageListItem[];
+  /** 父组件预加载的遥测参数列表（与 initialSatelliteId 配套）。 */
+  initialParams?: ParamListItem[];
+  /**
+   * 父组件预加载好的卫星列表。
+   *
+   * 给了就不再自己请求 /platform/satellites —— 弹窗场景下父组件、BasicFields、
+   * 本组件三方各拉一次会打 3 次同一个接口，统一由父组件拉一次后分发。
+   */
+  initialSatellites?: SatelliteListItem[];
+  /**
    * 卫星业务编码变化回调（弹窗场景使用，让父组件 BasicFields 同步显示）。
    * 父组件拿到 satelliteCode 后，会在提交时随 CreateRuleReq / UpdateRuleReq 一起发到后端。
    */
@@ -555,18 +578,27 @@ const RuleDesigner: React.FC<RuleDesignerProps> = ({
   initialRuleTree,
   initialBasicInfo,
   initialSatelliteCode,
+  initialSatelliteId,
+  initialPackages,
+  initialParams,
+  initialSatellites,
   onSatelliteCodeChange,
   onTreeChange,
 }) => {
+  // 用 App context 里的 message（能吃到动态主题），避免 antd 静态方法告警。
+  const { message } = App.useApp();
   useEffect(() => {
     ensureGlobalStyle();
   }, []);
 
   // 数据源：卫星 → 遥测包 → 遥测参数
   const [satellites, setSatellites] = useState<SatelliteListItem[]>([]);
-  const [packages, setPackages] = useState<PackageListItem[]>([]);
-  const [params, setParams] = useState<ParamListItem[]>([]);
-  const [selectedSatelliteId, setSelectedSatelliteId] = useState<string | undefined>();
+  // 编辑场景下初值直接取父组件预加载的数据：参数先于规则就位，首帧即可完成回显。
+  const [packages, setPackages] = useState<PackageListItem[]>(initialPackages ?? []);
+  const [params, setParams] = useState<ParamListItem[]>(initialParams ?? []);
+  const [selectedSatelliteId, setSelectedSatelliteId] = useState<string | undefined>(
+    initialSatelliteId || undefined,
+  );
   // 选中卫星的 business code：用于回传给父组件，最终写进 CreateRuleReq.satelliteCode。
   const [selectedSatelliteCode, setSelectedSatelliteCode] = useState<string>(
     initialSatelliteCode ?? '',
@@ -574,6 +606,19 @@ const RuleDesigner: React.FC<RuleDesignerProps> = ({
   const [dataLoading, setDataLoading] = useState(false);
 
   useEffect(() => {
+    // 父组件已预加载卫星列表（弹窗场景）：直接复用，不再打一次 /platform/satellites。
+    if (initialSatellites && initialSatellites.length > 0) {
+      setSatellites(initialSatellites);
+      const wantCode = (initialSatelliteCode ?? '').trim();
+      if (wantCode && !selectedSatelliteId) {
+        const hit = initialSatellites.find((s) => s.satelliteCode === wantCode);
+        if (hit) {
+          setSelectedSatelliteId(hit.id);
+          setSelectedSatelliteCode(hit.satelliteCode);
+        }
+      }
+      return;
+    }
     setDataLoading(true);
     listSatellites({ page: 1, page_size: 500 })
       .then((resp) => {
@@ -605,7 +650,7 @@ const RuleDesigner: React.FC<RuleDesignerProps> = ({
     // 依赖 initialSatelliteCode：当父组件异步注入或切换卫星时能再次尝试反查。
     // selectedSatelliteId 仅用于「无外部 code 时的首次默认选中」守卫，避免无限循环。
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initialSatelliteCode]);
+  }, [initialSatelliteCode, initialSatellites]);
 
   useEffect(() => {
     if (!selectedSatelliteId) {
@@ -613,53 +658,29 @@ const RuleDesigner: React.FC<RuleDesignerProps> = ({
       setParams([]);
       return;
     }
+    // 编辑场景：父组件已按「先参数树、后规则详情」的顺序预加载过同一颗卫星的参数，
+    // 这里直接复用，不再重复请求 /platform/satellites/{id}/tree。
+    // 只有 initialSatelliteId 与当前 selectedSatelliteId 完全一致时才命中
+    // （用户在弹窗内切换卫星后两者必然不同，走下面的正常拉取分支）。
+    // 用 String() 归一比较：卫星 ID 是雪花 ID，后端各接口可能给 string / number，
+    // 直接 === 会因类型不同（"137…" vs 137…）误判为「换了卫星」而重复拉一次树。
+    if (
+      initialSatelliteId &&
+      String(selectedSatelliteId) === String(initialSatelliteId) &&
+      initialPackages &&
+      initialParams
+    ) {
+      setPackages(initialPackages);
+      setParams(initialParams);
+      return;
+    }
     setDataLoading(true);
     // 一次拿到整棵「包→参数」树（替代旧的 listPackages + 逐包 listParams 的 N+1 调用）。
     getSatelliteTree(selectedSatelliteId)
       .then((tree) => {
-        // 第一层：b_package 列表
-        const pkgList: PackageListItem[] = (tree.packages || []).map((p: SatelliteTreePackageNode) => ({
-          id: String(p.id),
-          satelliteId: String(tree.satelliteId),
-          satelliteCode: tree.satelliteCode,
-          packageName: p.packageName,
-          packageCode: p.packageCode,
-          source: p.source,
-          paramCount: p.paramCount,
-          createAt: p.createAt,
-          updateAt: p.updateAt,
-        }));
-        // 第二层：合并所有包的参数，按 paraCode 升序排布。
-        const allParams: ParamListItem[] = [];
-        (tree.packages || []).forEach((p: SatelliteTreePackageNode) => {
-          (p.params || []).forEach((param) => {
-            allParams.push({
-              id: String(param.id),
-              satelliteId: String(tree.satelliteId),
-              packageId: String(p.id),
-              paraName: param.paraName,
-              paraCode: param.paraCode,
-              paraType: param.paraType,
-              procId: param.procId,
-              procDesc: param.procDesc,
-              source: param.source,
-              createAt: param.createAt,
-              updateAt: param.updateAt,
-            });
-          });
-        });
-        // 按 paraCode 升序（字典序）；同 code 多包时保留首条。
-        allParams.sort((a, b) => (a.paraCode < b.paraCode ? -1 : a.paraCode > b.paraCode ? 1 : 0));
-        const seen = new Set<string>();
-        const dedup: ParamListItem[] = [];
-        allParams.forEach((p) => {
-          if (!seen.has(p.paraCode)) {
-            seen.add(p.paraCode);
-            dedup.push(p);
-          }
-        });
-        setPackages(pkgList);
-        setParams(dedup);
+        const flat = flattenSatelliteTree(tree);
+        setPackages(flat.packages);
+        setParams(flat.params);
       })
       .catch((err: any) => {
         message.error(err?.message ?? '加载卫星参数树失败');
@@ -667,7 +688,7 @@ const RuleDesigner: React.FC<RuleDesignerProps> = ({
         setParams([]);
       })
       .finally(() => setDataLoading(false));
-  }, [selectedSatelliteId]);
+  }, [selectedSatelliteId, initialSatelliteId, initialPackages, initialParams]);
 
   // 把所有遥测参数聚合成左侧可用集合（按 code 索引）
   const paramsByCode = useMemo(() => {
@@ -759,12 +780,13 @@ const RuleDesigner: React.FC<RuleDesignerProps> = ({
     return makeGroup('any', [makeCondition({ leftCode: '' })]);
   });
 
-  // 回显校正标志：编辑/复制场景下，参数列表是异步加载的，
-  // 挂载时 ruleTree 已注入，但 Cascader 的 options 还未就绪，
+  // 回显校正标志（兜底）：编辑/复制场景下若参数列表仍是异步加载的，
+  // 挂载时 ruleTree 已注入但 Cascader 的 options 还未就绪，
   // findPkgIdByCode 会回退到 "__others__"（不在 options 内）导致
   // 参数「未勾选」、设定值「未填入」的假象。
   // 因此在参数首次就绪后，用 initialRuleTree 重建一次 ruleTree，
   // 使 Cascader 能正确匹配并回显；仅校正一次，避免覆盖用户后续编辑。
+  // 正常路径下父组件已预加载参数（见 initialSatelliteId 注释），这里相当于空转。
   const echoCorrectedRef = React.useRef<boolean>(false);
   useEffect(() => {
     if (echoCorrectedRef.current) return;

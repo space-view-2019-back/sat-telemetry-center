@@ -19,6 +19,10 @@
  */
 
 import React from 'react';
+// antd App：为全局 message / notification / Modal 静态方法提供 React context
+// （主题、prefixCls、locale 等）。不包裹的话页面里调用 antd 静态方法会告警：
+// "Static function can not consume context like dynamic theme. Please use 'App' component instead."
+import { App as AntdApp } from 'antd';
 
 /**
  * render 钩子：拦截应用渲染入口。
@@ -80,9 +84,16 @@ export function onRouteChange(args: {
 /**
  * rootContainer：包裹根组件。
  * 这里我们加入一个全局错误边界，确保子模块抛错时 UI 不至于完全白屏。
+ *
+ * 同时用 antd <App> 包裹，让页面内的 message / notification / Modal 走 React context
+ * （能吃到动态主题与 ConfigProvider 配置），消除静态方法告警。
  */
 export function rootContainer(container: React.ReactNode) {
-  return React.createElement(ErrorBoundary, null, container);
+  return React.createElement(
+    ErrorBoundary,
+    null,
+    React.createElement(AntdApp, null, container),
+  );
 }
 
 interface ErrorBoundaryProps {

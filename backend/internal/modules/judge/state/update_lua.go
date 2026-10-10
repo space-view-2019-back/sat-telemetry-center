@@ -7,9 +7,8 @@ import "time"
 type UpdateOutcome string
 
 const (
-	OutcomeUpdated  UpdateOutcome = "UPDATED"
-	OutcomeDuplicate UpdateOutcome = "DUPLICATE"
-	OutcomeStale    UpdateOutcome = "STALE"
+	OutcomeUpdated UpdateOutcome = "UPDATED"
+	OutcomeStale   UpdateOutcome = "STALE"
 )
 
 // UpdateInput 单次更新入参（数据中心 push 的单条 NUMBER 数据）。
@@ -28,17 +27,12 @@ func ParameterKey(tenantID, deviceID, code string) string {
 	return "judge:param:" + tenantID + ":" + deviceID + ":" + code
 }
 
-// DedupKey 构造幂等 Key。
-//
-// 文档 §23.2：judge:event-dedup:{tenantId}:{eventId}
-func DedupKey(tenantID, eventID string) string {
-	return "judge:event-dedup:" + tenantID + ":" + eventID
-}
-
 // updateLua 原子更新脚本（文档 §23.4 Lua 伪代码完整 Go 化）。
 //
+// 不做幂等去重：每条实时遥测都必须写入最新值并触发判读，重复推送同一条
+// 遥测（同参数、同采样时刻）也要再判一次，因此这里没有 eventId 去重环节。
+//
 // KEYS[1] = 参数状态 Hash
-// KEYS[2] = 幂等 Key
 //
 // ARGV[1] = eventId
 // ARGV[2] = numberValue (string)
@@ -46,18 +40,11 @@ func DedupKey(tenantID, eventID string) string {
 // ARGV[4] = sequence
 // ARGV[5] = sampleTimeMs
 // ARGV[6] = receiveTimeMs
-// ARGV[7] = dedupTTLSeconds
-// ARGV[8] = stateTTLSeconds
+// ARGV[7] = stateTTLSeconds
 //
-// 返回：{"UPDATED"} / {"DUPLICATE"} / {"STALE"}
+// 返回：{"UPDATED"} / {"STALE"}
 const updateLua = `
 local stateKey = KEYS[1]
-local dedupKey = KEYS[2]
-
-local accepted = redis.call("SET", dedupKey, "1", "NX", "EX", tonumber(ARGV[7]))
-if not accepted then
-    return {"DUPLICATE"}
-end
 
 local oldCurrent = redis.call(
     "HMGET",
@@ -107,7 +94,7 @@ redis.call(
     "updated_at", ARGV[6]
 )
 
-redis.call("EXPIRE", stateKey, tonumber(ARGV[8]))
+redis.call("EXPIRE", stateKey, tonumber(ARGV[7]))
 
 return {"UPDATED"}
 `

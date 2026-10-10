@@ -187,7 +187,6 @@ func (r *TDengineRepo) listPackageDataUnion(
 		table1Full, startStr, endStr,
 		pageSize, offset,
 	)
-	fmt.Printf("[listPackageDataUnion] SQL: %s\n", sqlText)
 	rows, err := r.td.QueryRows(ctx, "", sqlText)
 	if err != nil {
 		return nil, 0, apperrors.Wrap(CodeTDengineQueryFailed, "时序数据查询失败", err)
@@ -318,7 +317,6 @@ func (r *TDengineRepo) listParamDataUnion(
 		table1Full, startStr, endStr,
 		pageSize, offset,
 	)
-	fmt.Printf("[listParamDataUnion] SQL: %s\n", sqlText)
 	rows, err := r.td.QueryRows(ctx, "", sqlText)
 	if err != nil {
 		return nil, 0, apperrors.Wrap(CodeTDengineQueryFailed, "时序数据查询失败", err)
@@ -363,13 +361,10 @@ func (r *TDengineRepo) countRows(
 		start.In(interpretation.BeijingLoc).Format("2006-01-02 15:04:05.000+08:00"),
 		end.In(interpretation.BeijingLoc).Format("2006-01-02 15:04:05.000+08:00"),
 	)
-	fmt.Printf("[countRows] SQL: %s\n", sqlText)
 	rows, err := r.td.QueryRows(ctx, "", sqlText)
 	if err != nil {
-		fmt.Printf("[countRows] ERROR: %v\n", err)
 		return 0, apperrors.Wrap(CodeTDengineQueryFailed, "时序数据统计失败", err)
 	}
-	fmt.Printf("[countRows] rows: %+v\n", rows)
 	if len(rows) == 0 {
 		return 0, nil
 	}
@@ -377,9 +372,8 @@ func (r *TDengineRepo) countRows(
 		return v, nil
 	}
 	// 兼容：有些 TDengine 版本返回列名 "COUNT(1)" 而不是 "count"
-	for k, v := range rows[0] {
+	for _, v := range rows[0] {
 		if n, ok2 := toInt64(v); ok2 {
-			fmt.Printf("[countRows] fallback: key=%s value=%v\n", k, n)
 			return n, nil
 		}
 	}
