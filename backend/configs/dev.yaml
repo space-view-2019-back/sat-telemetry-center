@@ -17,7 +17,7 @@ datasources:
   # TDengine 3.x 默认 REST 端口 6041（taosd 自带）；若部署了 taosAdapter 才用 6030。
   telemetry:
     driver: tdengine
-    host: 10.67.206.150
+    host: 127.0.0.1
     port: 6041
     user: root
     password: "SpaceView2019@TD"
@@ -26,7 +26,7 @@ datasources:
 
 # Redis（单实例）
 redis:
-  host: 10.67.206.150
+  host: 127.0.0.1
   port: 6379
   password: qxsjcloud
   db: 9
