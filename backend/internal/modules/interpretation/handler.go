@@ -343,7 +343,7 @@ func writeError(c *gin.Context, err error) {
 		case apperrors.CodeConflict:
 			httpStatus = http.StatusConflict
 		case apperrors.CodeInvalidArgument, CodeInvalidRequest, CodeEmptyDataList, CodeBatchSizeExceeded,
-			CodePayloadTooLarge, CodeInvalidTimestamp, CodeDuplicateTimestamp, CodeInvalidBase64,
+			CodePayloadTooLarge, CodeInvalidTimestamp, CodeDuplicateTimestamp, CodeInvalidHex,
 			CodeFrameDataTooLong, CodePackageDataTooLong, CodeInvalidType, CodeInvalidParamValue,
 			CodeInvalidProcId:
 			httpStatus = http.StatusBadRequest

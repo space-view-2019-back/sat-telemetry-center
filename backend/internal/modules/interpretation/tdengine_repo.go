@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/base64"
+	"encoding/hex"
 	"fmt"
 	"math"
 	"strconv"
@@ -31,7 +32,7 @@ var BeijingLoc = time.FixedZone("CST", 8*3600)
 // 职责：
 //  1. 补建三类子表（幂等 CREATE TABLE IF NOT EXISTS）。
 //  2. 按 satelliteId / packageId+type / paramId+type 分组批量写入。
-//  3. Base64 解码 + 长度校验。
+//  3. 16 进制解码 + 长度校验。
 //  4. 时间格式校验。
 //
 // 写入流程遵循设计文档 4.8 / 4.9：合法数据继续写入、非法数据单条失败的部分成功模式。
@@ -108,17 +109,17 @@ func (r *TDengineRepo) EnsureParamSubtables(ctx context.Context, db string, para
 }
 
 // =============================================================
-// Base64 / 时间 / 数值 校验
+// 16 进制 / 时间 / 数值 校验
 // =============================================================
 
-// DecodeBase64Bytes 校验并解码 Base64 字符串。maxBytes 为解码后字节上限。
-func DecodeBase64Bytes(s string, maxBytes int) ([]byte, *apperrors.AppError) {
+// DecodeHexBytes 校验并解码 16 进制字符串。maxBytes 为解码后字节上限。
+func DecodeHexBytes(s string, maxBytes int) ([]byte, *apperrors.AppError) {
 	if s == "" {
-		return nil, apperrors.New(CodeInvalidBase64, "data 不能为空")
+		return nil, apperrors.New(CodeInvalidHex, "data 不能为空")
 	}
-	raw, err := base64.StdEncoding.DecodeString(s)
+	raw, err := hex.DecodeString(s)
 	if err != nil {
-		return nil, apperrors.New(CodeInvalidBase64, "data 不是合法 Base64: "+err.Error())
+		return nil, apperrors.New(CodeInvalidHex, "data 不是合法 16 进制字符串: "+err.Error())
 	}
 	if len(raw) > maxBytes {
 		return nil, apperrors.New(CodeFrameDataTooLong,
@@ -246,11 +247,11 @@ func DecodeAndValidateFrame(items []FrameDataItem) (success []decodedFrameItem, 
 				satT = sql.NullTime{Time: t, Valid: true}
 			}
 		}
-		rawBytes, e := DecodeBase64Bytes(it.Data, MaxFrameBytes)
+		rawBytes, e := DecodeHexBytes(it.Data, MaxFrameBytes)
 		if e != nil {
 			code := CodeFrameDataTooLong
-			if e.Code == CodeInvalidBase64 {
-				code = CodeInvalidBase64
+			if e.Code == CodeInvalidHex {
+				code = CodeInvalidHex
 			}
 			results[i] = BatchItemResult{Index: i, Success: false, ErrorCode: code, ErrorMessage: e.Message}
 			continue
@@ -301,11 +302,11 @@ func DecodeAndValidatePackage(items []PackageDataItem) (success []decodedPackage
 				satT = sql.NullTime{Time: t, Valid: true}
 			}
 		}
-		rawBytes, e := DecodeBase64Bytes(it.Data, MaxPackageBytes)
+		rawBytes, e := DecodeHexBytes(it.Data, MaxPackageBytes)
 		if e != nil {
 			code := CodePackageDataTooLong
-			if e.Code == CodeInvalidBase64 {
-				code = CodeInvalidBase64
+			if e.Code == CodeInvalidHex {
+				code = CodeInvalidHex
 			}
 			results[i] = BatchItemResult{Index: i, Success: false, ErrorCode: code, ErrorMessage: e.Message}
 			continue
@@ -573,9 +574,9 @@ func buildFrameInsertSQL(db, subtable string, items []decodedFrameItem) string {
 		if it.SatelliteTime.Valid {
 			satT = fmt.Sprintf("'%s'", it.SatelliteTime.Time.In(BeijingLoc).Format("2006-01-02 15:04:05.000+08:00"))
 		}
-		// data：使用 TDengine 的 \x 十六进制转义并用单引号包裹字符串字面量。
-		// 十六进制字符里只有 0-9 / a-f，不会包含单引号，无需额外转义。
-		dataLiteral := "'\\x" + hexEncode(it.Data) + "'"
+		// data：本系统 TDengine 的 REST 接口不解析 '\xHH' 也不接受裸字节，
+		// 故以 base64 纯文本写入 BINARY 列（见 base64DataLiteral）。
+		dataLiteral := base64DataLiteral(it.Data)
 		sb.WriteString(fmt.Sprintf("('%s', %s, %d, %s)",
 			it.InsertTime.In(BeijingLoc).Format("2006-01-02 15:04:05.000+08:00"),
 			dataLiteral,
@@ -597,7 +598,7 @@ func buildPackageInsertSQL(db, subtable string, items []decodedPackageItem) stri
 		if it.SatelliteTime.Valid {
 			satT = fmt.Sprintf("'%s'", it.SatelliteTime.Time.In(BeijingLoc).Format("2006-01-02 15:04:05.000+08:00"))
 		}
-		dataLiteral := "'\\x" + hexEncode(it.Data) + "'"
+		dataLiteral := base64DataLiteral(it.Data)
 		sb.WriteString(fmt.Sprintf("('%s', %s, %s)",
 			it.InsertTime.In(BeijingLoc).Format("2006-01-02 15:04:05.000+08:00"),
 			dataLiteral,
@@ -627,14 +628,16 @@ func buildParamInsertSQL(db, subtable string, items []decodedParamItem) string {
 	return sb.String()
 }
 
-func hexEncode(b []byte) string {
-	const hexchars = "0123456789abcdef"
-	out := make([]byte, len(b)*2)
-	for i, c := range b {
-		out[i*2] = hexchars[c>>4]
-		out[i*2+1] = hexchars[c&0x0F]
-	}
-	return string(out)
+// base64DataLiteral 把字节切片以 base64 文本形式写入 SQL 字符串字面量。
+//
+// 背景：本系统 TDengine 的 REST 接口（taosAdapter）既不解析 '\xHH' 十六进制转义
+// （会被当成文本字符存储，长度翻数倍撑爆 BINARY 列报 Value too long），也不接受
+// 在 SQL 字面量里内联原始字节（含 0x00 / 高字节会直接 syntax error）。因此改为把
+// 原始字节 base64 编码为纯 ASCII 文本写入 BINARY 列（1024 字节 → 1368 字符，稳稳
+// 落在 BINARY(1600) 内）。读侧 decodeBinaryField 会解开 TDengine 的 base64 包装后
+// 再解一层我们的 base64，还原为原始字节并转回 hex。
+func base64DataLiteral(b []byte) string {
+	return "'" + base64.StdEncoding.EncodeToString(b) + "'"
 }
 
 // sortByInsertTime 简单插入排序（数据量小，内部 chunk 通常 < 500）。
