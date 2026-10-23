@@ -39,6 +39,7 @@ var pgMigrationFiles = []string{
 	// 013_instruction_and_sync_type.sql：指令组/指令表 + 同步日志 sync_type 字段。
 	"013_instruction_and_sync_type.sql",
 	"014_instruction_send_log.sql",
+	"015_daily_report.sql",
 }
 
 // MigrationDir 返回 PG 迁移目录。

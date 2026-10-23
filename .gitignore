@@ -36,6 +36,8 @@ uploads/
 
 # IDE
 .vscode/
+.cursor/
+.pi-studio/
 .idea/
 *.swp
 *.swo

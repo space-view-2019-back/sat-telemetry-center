@@ -49,6 +49,15 @@ export default defineConfig({
         // 判读中心（judge）
         { path: '/judge/rules', component: '@/modules/interpretation/JudgeRuleListPage' },
         { path: '/judge/evaluations', component: '@/modules/judge/EvaluationListPage' },
+
+        // 卫星报表
+        { path: '/reports', redirect: '/reports/list' },
+        { path: '/reports/list', component: '@/modules/reports/ReportListPage' },
+        { path: '/reports/detail/:id', component: '@/modules/reports/DailyReportPage' },
+        { path: '/reports/config', component: '@/modules/reports/RuleConfigPage' },
+
+        // 本地开发：接口可视化调试（生产构建仍可访问路由，菜单仅在非 production 展示）
+        { path: '/dev/api-explorer', component: '@/modules/dev/ApiExplorerPage' },
       ],
     },
   ],

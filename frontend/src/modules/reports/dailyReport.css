@@ -1,0 +1,601 @@
+/* 每日数据判读总结报告 — 一屏高密度固定视口布局 */
+
+/* ===== 报表列表页：高度由 JS 按内容区 clientHeight 写入，表体内滚动 ===== */
+.dr-list-page {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden !important;
+  box-sizing: border-box;
+  min-height: 0;
+  max-height: 100%;
+}
+
+.dr-list-spin,
+.dr-list-spin .ant-spin-container {
+  flex: 1;
+  min-height: 0;
+  display: flex !important;
+  flex-direction: column;
+  height: 100%;
+  overflow: hidden;
+}
+
+.dr-list-table-host {
+  flex: 1;
+  min-height: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.dr-list-page .ant-pro-table {
+  flex: 1;
+  min-height: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.dr-list-page .ant-pro-table > .ant-pro-card,
+.dr-list-page .ant-pro-table .ant-pro-card {
+  flex: 1;
+  min-height: 0;
+  height: 100% !important;
+  display: flex !important;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.dr-list-page .ant-pro-table .ant-pro-card-body {
+  flex: 1 !important;
+  min-height: 0 !important;
+  height: 100% !important;
+  display: flex !important;
+  flex-direction: column !important;
+  overflow: hidden !important;
+  box-sizing: border-box !important;
+  /* 内边距保留；表体高度计算时会扣掉 */
+  padding: 12px !important;
+  padding-bottom: 0 !important;
+}
+
+.dr-list-page .ant-pro-table .ant-table-wrapper {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.dr-list-page .ant-table-body {
+  overflow-x: hidden !important;
+  /* 默认隐藏；有溢出时由 JS 切到 auto */
+  overflow-y: hidden !important;
+}
+
+.dr-list-page .ant-table-container,
+.dr-list-page .ant-table-content {
+  overflow: hidden !important;
+}
+
+.dr-list-page .ant-pro-table-alert {
+  /* 勾选行时 antd ProTable 仍会保留一个空的 selection-alert 容器，
+     tableAlertRender 已返回 null 但容器节点未卸载，此处直接隐藏。 */
+  display: none !important;
+}
+
+.dr-list-page .ant-pro-table .ant-table-pagination {
+  flex-shrink: 0 !important;
+  margin: 8px 0 8px !important;
+  padding: 0 !important;
+}
+
+/* ===== 详情页：整页不滚动，表格区内滚动 ===== */
+.dr-page {
+  height: 100%;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  padding: var(--space-2) var(--space-3) var(--space-3);
+  gap: var(--space-1);
+  overflow: hidden;
+  background: var(--bg-canvas);
+  --dr-ok: oklch(0.62 0.14 155);
+  --dr-bad: oklch(0.58 0.18 25);
+  --dr-warn: oklch(0.62 0.14 75);
+}
+
+.dr-page--center {
+  align-items: center;
+  justify-content: center;
+}
+
+/* ===== 页头：单行导航 + 抬升表面背景 ===== */
+.dr-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-2);
+  flex-shrink: 0;
+  padding: 8px 12px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-sm);
+}
+
+.dr-header-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+
+/* 返回按钮：与配置页同款 Element plain 清淡交互 */
+.dr-back {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  flex-shrink: 0;
+  margin: 0;
+  padding: 4px 10px;
+  border: 1px solid color-mix(in oklch, var(--accent) 22%, white);
+  border-radius: var(--radius-sm);
+  background: color-mix(in oklch, var(--accent-subtle) 65%, white);
+  box-shadow: none;
+  cursor: pointer;
+  outline: none;
+  font-family: var(--font-body);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0;
+  line-height: 1;
+  color: color-mix(in oklch, var(--accent) 72%, var(--text-secondary));
+  user-select: none;
+  transform: translateY(0);
+  transition:
+    color 0.22s cubic-bezier(0.4, 0, 0.2, 1),
+    background-color 0.22s cubic-bezier(0.4, 0, 0.2, 1),
+    border-color 0.22s cubic-bezier(0.4, 0, 0.2, 1),
+    box-shadow 0.22s cubic-bezier(0.4, 0, 0.2, 1),
+    transform 0.16s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.dr-back:hover {
+  color: var(--accent);
+  background: var(--accent-subtle);
+  border-color: color-mix(in oklch, var(--accent) 35%, white);
+  box-shadow: 0 1px 4px color-mix(in oklch, var(--accent) 12%, transparent);
+}
+
+.dr-back:active {
+  color: color-mix(in oklch, var(--accent) 85%, black);
+  background: color-mix(in oklch, var(--accent-subtle) 80%, var(--accent));
+  border-color: color-mix(in oklch, var(--accent) 45%, white);
+  box-shadow: none;
+  transform: translateY(1px);
+}
+
+.dr-back:focus-visible {
+  outline: 2px solid color-mix(in oklch, var(--accent) 30%, white);
+  outline-offset: 1px;
+}
+
+.dr-back .anticon {
+  font-size: 11px;
+}
+
+.dr-back-kbd {
+  margin-left: 2px;
+  padding: 1px 5px;
+  border: 1px solid color-mix(in oklch, var(--accent) 18%, white);
+  border-radius: 3px;
+  background: color-mix(in oklch, white 70%, var(--accent-subtle));
+  font-family: var(--font-body);
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 1.2;
+  color: color-mix(in oklch, var(--accent) 55%, var(--text-secondary));
+  box-shadow: none;
+}
+
+.dr-header-sep {
+  width: 1px;
+  height: 12px;
+  background: var(--border-thin);
+  flex-shrink: 0;
+}
+
+.dr-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+/* 标题区：标题 / 状态 / meta 同一行 */
+.dr-title-block {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+}
+
+.dr-title {
+  margin: 0;
+  flex-shrink: 1;
+  min-width: 0;
+  font-family: var(--font-display);
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  line-height: 1.2;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dr-title-block .ant-tag {
+  flex-shrink: 0;
+  margin-inline-end: 0;
+}
+
+.dr-meta-item {
+  flex-shrink: 0;
+  font-size: 12px;
+  line-height: 1;
+  color: var(--text-tertiary);
+  white-space: nowrap;
+}
+
+.dr-meta-item::before {
+  content: '·';
+  margin-right: 10px;
+  color: var(--border-thin);
+}
+
+.dr-alert {
+  flex-shrink: 0;
+}
+
+/* ===== 主体分栏（铺满剩余高度） ===== */
+.dr-body {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-sm);
+}
+
+.dr-split-v,
+.dr-split-h {
+  height: 100%;
+}
+
+/* S-001：Splitter 面板内边距走面板选择器，不用内层包裹 */
+.dr-split-v > .ant-splitter-panel {
+  overflow: hidden;
+}
+
+.dr-split-v > .ant-splitter-panel:first-child {
+  padding: 6px 8px 0;
+}
+
+.dr-split-v > .ant-splitter-panel:last-child {
+  padding: 0 0 6px;
+}
+
+.dr-split-h > .ant-splitter-panel {
+  padding: 0 8px;
+  overflow: hidden;
+}
+
+/* 嵌套横向 Splitter 必须吃满纵向面板高度 */
+.dr-split-v > .ant-splitter-panel > .dr-split-h {
+  height: 100%;
+}
+
+/* ===== 拖拽条：可见底轨 + 居中握持块 ===== */
+.dr-body .ant-splitter-bar {
+  position: relative;
+  z-index: 2;
+  background: var(--bg-surface) !important;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-sm);
+}
+
+.dr-body .ant-splitter-bar-dragger {
+  background: transparent !important;
+}
+
+/* 清掉 antd 默认块状/点状拖拽装饰 */
+.dr-body .ant-splitter-bar-dragger::before,
+.dr-body .ant-splitter-bar-dragger::after {
+  display: none !important;
+}
+
+/* 握持块（六点感） */
+.dr-body .ant-splitter-bar::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  border-radius: 2px;
+  background: oklch(0.78 0.01 260);
+  box-shadow:
+    -5px 0 0 oklch(0.78 0.01 260),
+    5px 0 0 oklch(0.78 0.01 260);
+  transition: background 0.15s ease, box-shadow 0.15s ease;
+  pointer-events: none;
+}
+
+/* 纵向分栏（上下）→ 横条 */
+.dr-split-v > .ant-splitter-bar {
+  height: 10px !important;
+  margin: 3px 8px;
+}
+
+.dr-split-v > .ant-splitter-bar::after {
+  width: 4px;
+  height: 4px;
+  box-shadow:
+    -6px 0 0 oklch(0.78 0.01 260),
+    6px 0 0 oklch(0.78 0.01 260);
+}
+
+/* 横向分栏（左右）→ 竖条 */
+.dr-split-h > .ant-splitter-bar {
+  width: 10px !important;
+  margin: 4px 3px;
+}
+
+.dr-split-h > .ant-splitter-bar::after {
+  width: 4px;
+  height: 4px;
+  box-shadow:
+    0 -6px 0 oklch(0.78 0.01 260),
+    0 6px 0 oklch(0.78 0.01 260);
+}
+
+.dr-body .ant-splitter-bar:hover,
+.dr-body .ant-splitter-bar:active {
+  background: var(--accent-subtle) !important;
+  border-color: color-mix(in oklch, var(--accent) 35%, var(--border-hairline));
+}
+
+.dr-body .ant-splitter-bar:hover::after,
+.dr-body .ant-splitter-bar:active::after {
+  background: var(--accent);
+  box-shadow:
+    -6px 0 0 var(--accent),
+    6px 0 0 var(--accent);
+}
+
+.dr-split-h > .ant-splitter-bar:hover::after,
+.dr-split-h > .ant-splitter-bar:active::after {
+  box-shadow:
+    0 -6px 0 var(--accent),
+    0 6px 0 var(--accent);
+}
+
+/* ===== 面板：标题条 + 表格体填满 ===== */
+.dr-panel {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.dr-panel-head {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  padding: 0 2px;
+}
+
+.dr-panel-title {
+  font-family: var(--font-display);
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.dr-panel-count {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.dr-panel-count em {
+  font-style: normal;
+  font-weight: 400;
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+
+.dr-panel-extra {
+  margin-left: auto;
+  font-size: 13px !important;
+}
+
+.dr-panel-body {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.dr-table {
+  height: 100%;
+}
+
+.dr-table .ant-table {
+  background: transparent;
+}
+
+.dr-table .ant-table-thead > tr > th {
+  background: var(--bg-surface) !important;
+  font-weight: 600;
+  padding: 8px 10px !important;
+  font-size: 13px;
+}
+
+.dr-table .ant-table-tbody > tr > td {
+  padding: 7px 10px !important;
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.dr-mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.dr-empty {
+  margin: 24px 0;
+}
+
+/* ===== 底栏结论：与上方面板同表面语言，无左侧色条 ===== */
+.dr-conclusion {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 12px 10px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-sm);
+}
+
+.dr-conclusion-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.dr-conclusion-title {
+  font-family: var(--font-display);
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text-primary);
+  line-height: 1.2;
+}
+
+.dr-conclusion-hint {
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+
+.dr-editable-input {
+  width: 100%;
+}
+
+.dr-editable-input.ant-input,
+.dr-editable-input textarea.ant-input {
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--text-primary);
+  padding: 8px 10px;
+  resize: none;
+  background: var(--bg-surface) !important;
+  border: 1px solid transparent !important;
+  border-radius: var(--radius-sm);
+  box-shadow: none !important;
+  transition: background 0.15s ease;
+}
+
+.dr-editable-input.ant-input:hover,
+.dr-editable-input textarea.ant-input:hover {
+  background: var(--bg-canvas) !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+}
+
+.dr-editable-input.ant-input:focus,
+.dr-editable-input textarea.ant-input:focus {
+  background: var(--bg-canvas) !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+}
+
+/* 表格内备注：收紧内边距，避免撑高行 */
+.dr-table .dr-editable-input.ant-input {
+  padding: 2px 6px;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+/* ===== 异常行 ===== */
+.row-abnormal {
+  background: #fff2f0;
+}
+
+.row-abnormal:hover > td {
+  background: #ffebe8 !important;
+}
+
+/* ===== PageContainer 填充 ===== */
+.ant-pro-grid-content,
+.ant-pro-grid-content-children,
+.ant-pro-page-container {
+  padding: 0 !important;
+}
+
+.ant-pro-page-container {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.ant-pro-page-container-children-container {
+  padding-inline: 0;
+  padding-block-end: 0;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.ant-pro-grid-content,
+.ant-pro-grid-content-children {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.ant-pro-page-container-children-content {
+  flex: 1;
+  min-height: 0;
+  padding: 0;
+}
+
+@media print {
+  .dr-page {
+    height: auto;
+    overflow: visible;
+  }
+
+  .dr-header,
+  .dr-conclusion {
+    break-inside: avoid;
+  }
+
+  .dr-body {
+    overflow: visible;
+    height: auto;
+  }
+}

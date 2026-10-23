@@ -89,11 +89,12 @@ type PublishRuleResult struct {
 
 // ListRuleReq 规则列表查询。
 type ListRuleReq struct {
-	Keyword   string `form:"keyword"`
-	Status    string `form:"status"`
-	ParamCode string `form:"paramCode"`
-	Page      int    `form:"page"`
-	PageSize  int    `form:"page_size"`
+	Keyword     string `form:"keyword"`
+	Status      string `form:"status"`
+	ParamCode   string `form:"paramCode"`
+	SatelliteID *int64 `form:"satelliteId"` // 可选；按 judge_rule.satellite_id 精确过滤
+	Page        int    `form:"page"`
+	PageSize    int    `form:"page_size"`
 }
 
 // SimulateReq 模拟运行。

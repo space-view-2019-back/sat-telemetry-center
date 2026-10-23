@@ -1,0 +1,38 @@
+/* 卫星报表路由下：整页不出现滚动条，仅表格体内在内容溢出时滚动 */
+
+html.reports-list-active,
+html.reports-list-active body,
+html.reports-list-active #root {
+  height: 100% !important;
+  overflow: hidden !important;
+}
+
+.layout-reports-fill.ant-pro-layout,
+.layout-reports-fill .ant-layout,
+.layout-reports-fill .ant-pro-layout-container {
+  height: 100vh !important;
+  max-height: 100vh !important;
+  overflow: hidden !important;
+}
+
+.layout-reports-fill .ant-pro-layout-content {
+  box-sizing: border-box !important;
+  display: flex !important;
+  flex-direction: column !important;
+  min-height: 0 !important;
+  overflow: hidden !important;
+}
+
+.layout-reports-fill .ant-pro-layout-content > * {
+  flex: 1 1 auto !important;
+  min-height: 0 !important;
+  max-height: 100% !important;
+  display: flex !important;
+  flex-direction: column !important;
+  overflow: hidden !important;
+}
+
+/* 无横向溢出时不要露出滚动条轨道 */
+.dr-list-page .ant-table-body {
+  overflow-x: hidden !important;
+}

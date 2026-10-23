@@ -258,6 +258,8 @@ export interface ListJudgeRulesParams {
   keyword?: string;
   status?: JudgeRuleStatus;
   paramCode?: string;
+  /** 可选；按规则绑定的卫星主键精确过滤 */
+  satelliteId?: number | string;
   page?: number;
   page_size?: number;
 }
@@ -279,6 +281,7 @@ export async function listJudgeRules(params: ListJudgeRulesParams = {}): Promise
   const apiParams: ListRulesParams = {
     keyword: params.keyword,
     paramCode: params.paramCode,
+    satelliteId: params.satelliteId,
     page: params.page,
     page_size: params.page_size,
   };

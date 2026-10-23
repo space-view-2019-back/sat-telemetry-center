@@ -1,0 +1,57 @@
+/* 报告列表页布局（搬运自 sat-telemetry-eval/.../daily-report/DailyReport.css，
+   仅保留列表页实际引用的 .dr-list-* 规则，避免引入未使用样式）
+   类名加 dr- 前缀防与其它模块冲突。 */
+
+.dr-list-page {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.dr-list-spin,
+.dr-list-spin .ant-spin-container {
+  flex: 1;
+  min-height: 0;
+  display: flex !important;
+  flex-direction: column;
+  height: 100%;
+}
+
+.dr-list-table-host {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.dr-list-page .ant-pro-table {
+  flex: 1;
+  min-height: 0;
+}
+
+.dr-list-page .ant-pro-table .ant-pro-card {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.dr-list-page .ant-pro-table .ant-pro-card .ant-pro-card-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 16px;
+}
+
+.dr-list-page .ant-pro-table .ant-table-wrapper {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.dr-list-page .ant-pro-table .ant-table-pagination {
+  margin-top: 12px;
+}

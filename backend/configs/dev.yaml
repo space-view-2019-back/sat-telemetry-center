@@ -23,6 +23,17 @@ datasources:
     password: "SpaceView2019@TD"
     db: space_fusion_satellite
     secure: false
+  # 判读配置库（SQL Server：B_JUDGE_* / B_ALGORITHM / B_PARAM）
+  # 与源仓 sat-telemetry-eval datasources.sqlserver 对齐；未启用时日报仅能维护本地配置/运行记录。
+  judge:
+    enabled: true
+    host: 10.67.206.16
+    port: 1433
+    user: sa
+    password: "pass@word1"
+    database: HT2_GLOBAL
+    max_open_conns: 20
+    max_idle_conns: 5
 
 # Redis（单实例）
 redis:

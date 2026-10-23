@@ -1,7 +1,14 @@
 import React, { useState } from 'react';
 import { Dropdown, Modal, Form, Input, message } from 'antd';
-import { LogoutOutlined, LockOutlined, UserOutlined } from '@ant-design/icons';
+import {
+  ApiOutlined,
+  BarChartOutlined,
+  LogoutOutlined,
+  LockOutlined,
+  UserOutlined,
+} from '@ant-design/icons';
 import { ProLayout } from '@ant-design/pro-components';
+import './reportsFill.css';
 import { Outlet, history, useLocation } from '@umijs/max';
 import { useAccess, useAuthModel, clearAuth } from '@/app-guard';
 import { changeMyPassword } from '@/platform/services/auth';
@@ -32,6 +39,8 @@ interface RouteMenuItem {
   access?: AccessKey;
   /** 子菜单。存在时该节点作为父级分组展示，子项各自控制 access。 */
   children?: RouteMenuItem[];
+  /** 菜单图标（AntD ReactNode，传给 ProLayout 渲染）。可选。 */
+  icon?: React.ReactNode;
 }
 
 /**
@@ -88,6 +97,15 @@ const routeMenu: RouteMenuItem[] = [
     ],
   },
   {
+    path: '/reports',
+    name: '卫星报表',
+    icon: <BarChartOutlined />,
+    children: [
+      // 报告列表入口；详情页与配置页都从这里点进去，不单独占位。
+      { path: '/reports/list', name: '数据判读报告' },
+    ],
+  },
+  {
     path: '/system',
     name: '系统配置',
     access: 'canAdmin',
@@ -96,6 +114,16 @@ const routeMenu: RouteMenuItem[] = [
       { path: '/users', name: '用户管理', access: 'canUserManage' },
     ],
   },
+  // 仅本地/开发构建显示；生产 NODE_ENV=production 时不进菜单
+  ...(process.env.NODE_ENV !== 'production'
+    ? [
+        {
+          path: '/dev/api-explorer',
+          name: '接口调试',
+          icon: <ApiOutlined />,
+        } as RouteMenuItem,
+      ]
+    : []),
 ];
 
 /** 递归过滤 access：节点 access 不通过则整枝丢弃；父节点无 path，仅做分组。 */
@@ -109,10 +137,10 @@ function filterMenuByAccess(
     if (it.children && it.children.length > 0) {
       const children = filterMenuByAccess(it.children, access);
       if (children.length === 0) continue; // 子项全过滤掉时，整个父组也不显示
-      out.push({ path: it.path, name: it.name, children });
+      out.push({ path: it.path, name: it.name, icon: it.icon, children });
       continue;
     }
-    out.push({ path: it.path, name: it.name });
+    out.push({ path: it.path, name: it.name, icon: it.icon });
   }
   return out;
 }
@@ -193,11 +221,31 @@ const BasicLayout: React.FC = () => {
   return (
     <>
       <ProLayout
-        title="Sat Telemetry Eval"
+        title="Sat Telemetry Center"
         layout="mix"
         // 不传 route，让 ProLayout 走默认行为（菜单由 menuDataRender 提供，路由由 umi 解析）。
         // 这样能确保 Outlet 正确渲染路由表中的页面（/home /users /departments /login-logs /rules）。
         location={{ pathname }}
+        // 报表 / 本地接口调试：内容区固定为视口剩余高度，供一屏布局占满
+        className={
+          pathname.startsWith('/reports') || pathname.startsWith('/dev')
+            ? 'layout-reports-fill'
+            : undefined
+        }
+        contentStyle={
+          pathname.startsWith('/reports') || pathname.startsWith('/dev')
+            ? {
+                padding: pathname.startsWith('/dev') ? 0 : 8,
+                boxSizing: 'border-box',
+                // 顶栏 56px；用 calc 相对 100% 根高度，避免 body 默认 margin 叠加 100vh 溢出
+                height: 'calc(100% - 56px)',
+                maxHeight: 'calc(100% - 56px)',
+                overflow: 'hidden',
+                display: 'flex',
+                flexDirection: 'column',
+              }
+            : undefined
+        }
         menuDataRender={() => filterMenuByAccess(routeMenu, access)}
         // 关键：ProLayout 内部用的是它自己的 history（基于 window.location），
         // 跟 umi 的 history 实例不同，会导致点击菜单 URL 变了但 Outlet 不重渲染。

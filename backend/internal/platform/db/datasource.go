@@ -24,6 +24,8 @@ const (
 	NamePrimary = "primary"
 	// NameTelemetry 时序库（TDengine）。
 	NameTelemetry = "telemetry"
+	// NameJudge 判读配置库（SQL Server）。
+	NameJudge = "judge"
 )
 
 // SQLExecutor 任何能执行 SQL 的句柄统一接口。
@@ -35,9 +37,10 @@ type SQLExecutor interface {
 
 // DataSourceManager 维护多数据源。
 type DataSourceManager struct {
-	pg  *sqlx.DB
-	td  *tdengine.Client
-	dsn map[string]string
+	pg     *sqlx.DB
+	td     *tdengine.Client
+	judge  *sql.DB
+	dsn    map[string]string
 }
 
 // NewDataSourceManager 根据配置打开所有数据源。
@@ -62,6 +65,16 @@ func NewDataSourceManager(cfg config.DataSourceGroup) (*DataSourceManager, error
 		mgr.td = td
 		mgr.dsn[NameTelemetry] = "tdengine"
 	}
+	if cfg.Judge.Enabled && cfg.Judge.Host != "" {
+		judgeDB, err := OpenJudgeSQLServer(cfg.Judge)
+		if err != nil {
+			// 判读库为可选依赖：连接失败不阻断主服务启动，日报相关接口返回空/明确错误
+			fmt.Printf("[datasource] open judge sqlserver failed: %v (daily-report metadata disabled)\n", err)
+		} else {
+			mgr.judge = judgeDB
+			mgr.dsn[NameJudge] = "sqlserver"
+		}
+	}
 	return mgr, nil
 }
 
@@ -71,13 +84,16 @@ func (m *DataSourceManager) PG() *sqlx.DB { return m.pg }
 // TD 返回 TDengine 客户端。
 func (m *DataSourceManager) TD() *tdengine.Client { return m.td }
 
+// Judge 返回判读库 SQL Server 句柄（未启用时为 nil）。
+func (m *DataSourceManager) Judge() *sql.DB { return m.judge }
+
 // Has 判断某个数据源是否已注册。
 func (m *DataSourceManager) Has(name string) bool {
 	_, ok := m.dsn[name]
 	return ok
 }
 
-// Driver 返回数据源对应的驱动名（postgres / tdengine / 未注册返回空）。
+// Driver 返回数据源对应的驱动名（postgres / tdengine / sqlserver / 未注册返回空）。
 func (m *DataSourceManager) Driver(name string) string {
 	return m.dsn[name]
 }
@@ -98,6 +114,9 @@ func (m *DataSourceManager) Close() {
 	}
 	if m.td != nil {
 		_ = m.td.Close()
+	}
+	if m.judge != nil {
+		_ = m.judge.Close()
 	}
 }
 

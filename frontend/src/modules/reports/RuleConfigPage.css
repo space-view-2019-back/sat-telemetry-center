@@ -1,0 +1,1067 @@
+/* 参数判读规则配置页 v6 — Frontend Super 反AI味风格
+ * 主页即配置区：左栏配置列表 + 右栏配置卡（01/02/03 分区）+ 参数规则管理近全屏弹窗
+ * v6：页头收成单行导航条 —— 不抢配置区；标题/装饰退后，配置主体占视觉主场
+ * v5：左栏列表项重绘 —— 幽灵序号极端字重对比 / 废除整行金染（左缘刻口 + 轨道标记）/ 雷达仅留给 running / 移除 emoji
+ * 设计 token 全部复用 global.css（OKLCH 暖纸背景 / 8pt 网格 / hairline 描边 / 克制阴影），
+ * 本文件只做类名组织与 antd 结构覆盖，不新增硬编码色值（行高亮为 --accent 同相低透明变体）。
+ * 例外：任务成功/异常语义色（--task-success / --task-failed）为页面级作用域 token——
+ * global.css token 表无此二色位，此处就地以 OKLCH 补齐。 */
+
+/* ===== 页面骨架 ===== */
+.rule-cfg-page {
+  /* 任务状态语义色（页面级作用域；供 02 区运行面板与左栏状态行共用） */
+  --task-success: oklch(0.62 0.14 155);
+  --task-success-subtle: oklch(0.95 0.04 155);
+  --task-failed: oklch(0.55 0.18 25);
+  --task-failed-subtle: oklch(0.95 0.03 25);
+  /* 定时任务「在役」语汇：暖金（hue 85，呼应 ⏰ 时钟语义；与暖纸底同族但可区分）。
+     视觉层级：选中态（蓝）> 运行态 > 启用态——金色整体轻一档，选中后让位；显式色相锁死不漂色 */
+  --live: oklch(0.97 0.025 85);
+  --live-deep: oklch(0.945 0.045 85);
+  --live-soft: oklch(0.78 0.09 85);
+  --live-strong: oklch(0.55 0.11 85);
+
+  height: 100%;
+  min-height: 0;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  background: var(--bg-canvas);
+  background-color: var(--bg-canvas);
+}
+
+/* ===== 页面头：单行工具导航 + 抬升表面背景 ===== */
+.rule-cfg-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-2);
+  flex-shrink: 0;
+  min-height: 32px;
+  padding: 8px 12px;
+  margin-bottom: var(--space-1);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-sm);
+}
+
+.rule-cfg-header-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+/* 返回按钮：Element plain 交互，配色清淡 */
+.rule-cfg-back {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  margin: 0;
+  padding: 4px 10px;
+  border: 1px solid color-mix(in oklch, var(--accent) 22%, white);
+  border-radius: var(--radius-sm);
+  background: color-mix(in oklch, var(--accent-subtle) 65%, white);
+  box-shadow: none;
+  cursor: pointer;
+  outline: none;
+  font-family: var(--font-body);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0;
+  line-height: 1;
+  color: color-mix(in oklch, var(--accent) 72%, var(--text-secondary));
+  user-select: none;
+  transform: translateY(0);
+  transition:
+    color 0.22s cubic-bezier(0.4, 0, 0.2, 1),
+    background-color 0.22s cubic-bezier(0.4, 0, 0.2, 1),
+    border-color 0.22s cubic-bezier(0.4, 0, 0.2, 1),
+    box-shadow 0.22s cubic-bezier(0.4, 0, 0.2, 1),
+    transform 0.16s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.rule-cfg-back:hover {
+  color: var(--accent);
+  background: var(--accent-subtle);
+  border-color: color-mix(in oklch, var(--accent) 35%, white);
+  box-shadow: 0 1px 4px color-mix(in oklch, var(--accent) 12%, transparent);
+}
+
+.rule-cfg-back:active {
+  color: color-mix(in oklch, var(--accent) 85%, black);
+  background: color-mix(in oklch, var(--accent-subtle) 80%, var(--accent));
+  border-color: color-mix(in oklch, var(--accent) 45%, white);
+  box-shadow: none;
+  transform: translateY(1px);
+}
+
+.rule-cfg-back:focus-visible {
+  outline: 2px solid color-mix(in oklch, var(--accent) 30%, white);
+  outline-offset: 1px;
+}
+
+.rule-cfg-back .anticon {
+  font-size: 11px;
+}
+
+.rule-cfg-header-sep {
+  width: 1px;
+  height: 12px;
+  background: var(--border-thin);
+  flex-shrink: 0;
+}
+
+.rule-cfg-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  line-height: 1;
+  color: var(--text-primary);
+}
+
+/* ===== 主体 master-detail ===== */
+.rule-cfg-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  gap: var(--space-2);
+}
+
+/* 左右卡片统一表面语言：暖白底 + hairline 描边 + 克制阴影（替代默认 ant-card 描边） */
+.rule-cfg-side-card.ant-card,
+.rule-cfg-detail-card.ant-card {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+  display: flex;
+  flex-direction: column;
+}
+
+/* 左栏：纯配置列表（v3 收窄） */
+.rule-cfg-side-card.ant-card {
+  width: 280px;
+  flex-shrink: 0;
+}
+
+.rule-cfg-detail-card.ant-card {
+  flex: 1;
+  min-width: 0;
+}
+
+/* ===== 左栏配置列表（v5 重绘：幽灵序号 + 极端字重层级 + 状态语义收敛至左缘/标记） ===== */
+
+/* mono 小标题：与页头 kicker 同源的字距语言（左栏「配置列表」） */
+.rule-cfg-section-title {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--text-tertiary);
+}
+
+/* 区块头：kicker 左 + 等宽计数徽标右 */
+.rule-cfg-side-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.rule-cfg-side-count {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 16px;
+  padding: 0 6px;
+  border-radius: 8px;
+  background: var(--accent-subtle);
+  color: var(--accent);
+}
+
+/* 新建按钮：8pt 网格间距，圆角对齐卡片语言 */
+.rule-cfg-add-btn.ant-btn {
+  margin-bottom: var(--space-1);
+  border-radius: var(--radius-md);
+}
+
+/* 配置项：档案卡 —— 幽灵序号（极细/极粗对比）+ 名称行 + 点分 meta；
+   状态语义收敛：accent 左竖条=选中 / 金细边+循环彗星描边=在役 / 状态行轨道标记，废除整行染色，列表保持安静 */
+.rule-cfg-item.ant-list-item {
+  cursor: pointer;
+  padding: 10px 12px;
+  margin-bottom: var(--space-1);
+  border: 1px solid transparent;
+  border-left: 2px solid transparent;
+  border-radius: var(--radius-md);
+  transition: background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+/* 抵消 antd split 列表默认行底分隔线（CSS-in-JS 注入晚、同级特异性获胜）；卡片间距由 margin-bottom 承担 */
+.ant-list-split .rule-cfg-item.ant-list-item {
+  border-block-end-color: transparent;
+}
+
+.rule-cfg-item.ant-list-item:hover {
+  background: var(--bg-surface);
+  border-color: var(--border-hairline);
+}
+
+/* 选中态：accent 左竖条 + 浅底 + 轻阴影（层级最高，不让位于任何状态色） */
+.rule-cfg-item.ant-list-item.active {
+  background: var(--accent-subtle);
+  border-color: color-mix(in oklch, var(--accent) 28%, transparent);
+  border-left-color: var(--accent);
+  box-shadow: var(--shadow-sm);
+}
+
+/* 在役（armed）：CSS 2026 驱动的呼吸光环效果 + 底部进度条 —— */
+.rule-cfg-item.ant-list-item.armed {
+  position: relative;
+}
+
+/* 定义动画属性（CSS 2026） */
+@property --armed-glow-intensity {
+  syntax: '<percentage>';
+  initial-value: 0%;
+  inherits: false;
+}
+
+@property --armed-pulse-phase {
+  syntax: '<angle>';
+  initial-value: 0deg;
+  inherits: false;
+}
+
+.rule-cfg-item.ant-list-item.armed:not(.active) {
+  border-color: oklch(0.85 0.06 85 / 0.55);
+  border-left-color: var(--live-soft);
+}
+
+/* 呼吸光环 */
+.rule-cfg-item.ant-list-item.armed::before {
+  content: '';
+  position: absolute;
+  inset: -2px;
+  padding: 2px;
+  border-radius: calc(var(--radius-md) + 2px);
+  background: conic-gradient(
+    from var(--armed-pulse-phase),
+    transparent 0deg,
+    oklch(0.7 0.12 155 / calc(var(--armed-glow-intensity) * 0.004)) 120deg,
+    oklch(0.65 0.15 155 / calc(var(--armed-glow-intensity) * 0.005)) 240deg,
+    transparent 360deg
+  );
+  -webkit-mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  mask-composite: exclude;
+  pointer-events: none;
+  animation:
+    rule-cfg-pulse-breathing 4s ease-in-out infinite,
+    rule-cfg-pulse-rotate 8s linear infinite;
+}
+
+/* 底部进度条 */
+.rule-cfg-item.ant-list-item.armed::after {
+  content: '';
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  width: 100%;
+  height: 2px;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    oklch(0.65 0.15 155 / 0.3) 20%,
+    oklch(0.6 0.18 155 / 0.5) 50%,
+    oklch(0.65 0.15 155 / 0.3) 80%,
+    transparent 100%
+  );
+  background-size: 200% 100%;
+  animation: rule-cfg-progress-flow 3s ease-in-out infinite;
+  pointer-events: none;
+}
+
+/* 呼吸动画：强度渐变 */
+@keyframes rule-cfg-pulse-breathing {
+  0%, 100% { --armed-glow-intensity: 25%; }
+  50% { --armed-glow-intensity: 85%; }
+}
+
+/* 旋转动画：光环旋转 */
+@keyframes rule-cfg-pulse-rotate {
+  from { --armed-pulse-phase: 0deg; }
+  to { --armed-pulse-phase: 360deg; }
+}
+
+/* 进度条动画 */
+@keyframes rule-cfg-progress-flow {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+.rule-cfg-item.ant-list-item.armed:not(.active):hover {
+  background: var(--live);
+}
+
+/* 运行中配置项：浅底呼吸只作用于未选中项（选中项靠雷达提速 + 计时行表达运行） */
+.rule-cfg-item.ant-list-item.running:not(.active) {
+  animation: rule-cfg-item-breathe 1.8s ease-in-out infinite;
+}
+
+@keyframes rule-cfg-item-breathe {
+  0%,
+  100% {
+    background-color: var(--live);
+  }
+  50% {
+    background-color: var(--live-deep);
+  }
+}
+
+.rule-cfg-item-body {
+  width: 100%;
+  min-width: 0;
+}
+
+/* 首行：幽灵序号 + 名称 + 悬停显现删除 */
+.rule-cfg-item-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* 幽灵序号：20px / weight 200 mono —— 与名称 13px/700 的极端字重对比（反 AI 基线：极端字重）；
+   默认浅墨色，选中转 accent（与右栏 01/02/03 分区编号同源语言） */
+.rule-cfg-item-index {
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 20px;
+  font-weight: 200;
+  line-height: 1;
+  color: var(--text-tertiary);
+}
+
+.rule-cfg-item.ant-list-item.active .rule-cfg-item-index {
+  color: var(--accent);
+}
+
+/* 名称：13px/700 单行省略 + 紧字距；选中加粗至 800（字重层级对比） */
+.rule-cfg-item-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  line-height: 1.4;
+  color: var(--text-primary);
+}
+
+.rule-cfg-item.ant-list-item.active .rule-cfg-item-name {
+  font-weight: 800;
+}
+
+/* 删除按钮：默认隐匿，悬停 / 键盘聚焦显现 —— 降低静态视觉噪音 */
+.rule-cfg-item-del.ant-btn {
+  flex-shrink: 0;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+.rule-cfg-item.ant-list-item:hover .rule-cfg-item-del.ant-btn,
+.rule-cfg-item.ant-list-item:focus-within .rule-cfg-item-del.ant-btn {
+  opacity: 1;
+}
+
+/* 次级信息行：卫星 / 周期 / 已添加计数（mono 800 数字锚点，对比 meta 常规字重） */
+.rule-cfg-item-meta {
+  margin-top: 4px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.rule-cfg-item-count {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--text-primary);
+}
+
+/* ===== 右栏配置卡分区（01 配置信息 / 02 定时任务 / 03 参数规则） ===== */
+/* 分区间 hairline 分隔；末块不带下边框 */
+.rule-cfg-sec {
+  padding-bottom: 16px;
+  margin-bottom: 16px;
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.rule-cfg-sec-last {
+  border-bottom: none;
+  margin-bottom: 0;
+  padding-bottom: 0;
+}
+
+.rule-cfg-sec-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: 12px;
+}
+
+.rule-cfg-sec-title {
+  font-family: var(--font-display);
+  font-size: 15px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-primary);
+}
+
+/* 分区编号徽标：mono + accent 浅底（与原型 sec-no 一致） */
+.rule-cfg-sec-no {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: var(--accent);
+  background: var(--accent-subtle);
+  padding: 1px 6px;
+  border-radius: var(--radius-sm);
+}
+
+/* 配置信息表单：紧凑行距，label 12px 次级色 */
+.rule-cfg-form-row {
+  margin-bottom: 10px;
+}
+
+.rule-cfg-form-label {
+  display: block;
+  font-size: 12px;
+  margin-bottom: 3px;
+}
+
+/* ===== 02 定时任务运行态（立即执行：触发 → running → 终态 的视觉闭环） ===== */
+/* 运行态面板：淡入上移入场（克制、一次性），三种相位共享骨架、语义色区分 */
+.rule-cfg-run-panel {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  margin-bottom: 12px;
+  border: 1px solid;
+  border-radius: var(--radius-md);
+  font-size: 12px;
+  animation: rule-cfg-panel-in 0.2s ease-out;
+}
+
+@keyframes rule-cfg-panel-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.rule-cfg-run-panel.running {
+  background: var(--live);
+  border-color: oklch(0.8 0.07 85 / 0.55);
+  color: var(--live-strong);
+}
+
+.rule-cfg-run-panel.success {
+  background: var(--task-success-subtle);
+  border-color: color-mix(in oklch, var(--task-success) 25%, transparent);
+  color: var(--task-success);
+}
+
+/* 失败态不用红色：中性墨色 + 暖纸底，✕ 符号表意即可 */
+.rule-cfg-run-panel.failed {
+  background: var(--bg-surface);
+  border-color: var(--border-thin);
+  color: var(--text-primary);
+}
+
+/* 脉冲点：伪元素扩张环模拟雷达脉冲（box-shadow 环需透明度渐变，用 scale+opacity 等价实现） */
+.rule-cfg-run-pulse {
+  position: relative;
+  flex-shrink: 0;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.rule-cfg-run-pulse::after {
+  content: '';
+  position: absolute;
+  inset: -3px;
+  border-radius: 50%;
+  border: 1px solid currentColor;
+  animation: rule-cfg-pulse 1.6s ease-out infinite;
+}
+
+@keyframes rule-cfg-pulse {
+  0% {
+    transform: scale(0.6);
+    opacity: 0.9;
+  }
+  100% {
+    transform: scale(1.8);
+    opacity: 0;
+  }
+}
+
+.rule-cfg-run-label {
+  flex-shrink: 0;
+  font-weight: 700;
+}
+
+/* 已运行时长：mono 等宽数字，700 字重与面板常规字重形成对比 */
+.rule-cfg-run-time {
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+}
+
+/* 不定长进度：2px hairline 轨道 + 40% 短条往复滑动（纯 CSS，无 JS 驱动） */
+.rule-cfg-run-bar {
+  position: relative;
+  flex: 1;
+  min-width: 40px;
+  height: 2px;
+  border-radius: 1px;
+  background: color-mix(in oklch, currentColor 15%, transparent);
+  overflow: hidden;
+}
+
+.rule-cfg-run-bar::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -40%;
+  width: 40%;
+  border-radius: 1px;
+  background: currentColor;
+  animation: rule-cfg-slide 1.2s ease-in-out infinite;
+}
+
+@keyframes rule-cfg-slide {
+  from {
+    left: -40%;
+  }
+  to {
+    left: 100%;
+  }
+}
+
+/* 终态附加信息（lastMessage）：单行省略，不撑破面板 */
+.rule-cfg-run-msg {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 左栏配置项任务状态行：虚线 hairline 分隔 + mono 仪表面板排版（定时档 + 最近结果） */
+.rule-cfg-item-task {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--border-hairline);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 10px;
+  letter-spacing: 0.02em;
+  color: var(--text-tertiary);
+}
+
+.rule-cfg-item-task.running {
+  color: var(--live-strong);
+  border-top-color: oklch(0.8 0.07 85 / 0.5);
+}
+
+/* 已启用定时任务（armed）：金色调文字 + 轨道标记承载语义，不加粗不闪烁，保持安静 */
+.rule-cfg-item-task.armed {
+  color: var(--live-strong);
+}
+
+.rule-cfg-item-task-strong {
+  font-weight: 700;
+}
+
+/* 运行计时：mono 字族已由状态行继承，此处仅保留字重锚点 */
+.rule-cfg-item-task-time {
+  font-weight: 700;
+}
+
+/* 最近结果语义色：正常=语义绿 / 异常=语义红 / 运行中=金 */
+.rule-cfg-item-task-status.success {
+  color: var(--task-success);
+}
+
+.rule-cfg-item-task-status.failed {
+  color: var(--task-failed);
+  font-weight: 600;
+}
+
+.rule-cfg-item-task-status.running {
+  color: var(--live-strong);
+}
+
+/* ===== 在役标记 + 雷达扫描点 =====
+ * 动效锚定语义：在役（armed）= 轨道标记（卫星点环绕），运行中（running）= 雷达扫描提速。
+ * 动效全部锁定在标记自身（14px 内），不扩散至行容器；列表其余部分无常驻动画。 */
+
+/* 在役轨道标记：金环 + 中心信标 + 环绕卫星点（轨道 = 周期定时 + 卫星双关意象）。
+   醒目但克制：唯一的运动元素是环绕点，环与信标静态 */
+.rule-cfg-mark {
+  position: relative;
+  flex-shrink: 0;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 1px solid oklch(0.68 0.11 85 / 0.65);
+}
+
+/* 中心信标点 */
+.rule-cfg-mark::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 4px;
+  height: 4px;
+  margin: -2px 0 0 -2px;
+  border-radius: 50%;
+  background: var(--live-strong);
+}
+
+/* 环绕卫星点：rotate + translateX 合成公转（半径对齐环中线 6.5px），微光强化醒目度 */
+.rule-cfg-mark::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 3px;
+  height: 3px;
+  margin: -1.5px 0 0 -1.5px;
+  border-radius: 50%;
+  background: oklch(0.62 0.13 85);
+  box-shadow: 0 0 3px oklch(0.62 0.13 85 / 0.8);
+  animation: rule-cfg-orbit 2.8s linear infinite;
+}
+
+@keyframes rule-cfg-orbit {
+  from {
+    transform: rotate(0deg) translateX(6.5px);
+  }
+  to {
+    transform: rotate(360deg) translateX(6.5px);
+  }
+}
+
+/* 雷达扫描点（仅运行指示器）：conic-gradient 扫描臂绕圆周旋转。
+ * @property 注册角度变量后由 keyframes 平滑驱动（CSS 2026 方案，替代 JS 动画）；
+ * 地面站雷达意象，呼应卫星遥测业务，规避脉冲圆环等模板化动效。
+ * 不支持 @property 的环境降级为静态圆环（扫描臂停在初始角），不破坏布局。 */
+@property --rule-cfg-sweep {
+  syntax: '<angle>';
+  initial-value: 0deg;
+  inherits: false;
+}
+
+.rule-cfg-radar {
+  position: relative;
+  flex-shrink: 0;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 1px solid oklch(0.78 0.08 85 / 0.6);
+  background: conic-gradient(
+    from var(--rule-cfg-sweep),
+    transparent 0deg 280deg,
+    oklch(0.78 0.09 85 / 0.4) 336deg,
+    oklch(0.62 0.11 85 / 0.8) 360deg
+  );
+  animation: rule-cfg-radar-sweep 2.4s linear infinite;
+}
+
+/* 中心信标点 */
+.rule-cfg-radar::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 4px;
+  height: 4px;
+  margin: -2px 0 0 -2px;
+  border-radius: 50%;
+  background: var(--live-strong);
+}
+
+/* 运行中：扫描适度提速 + 描边加深 */
+.rule-cfg-radar.running {
+  border-color: oklch(0.6 0.11 85 / 0.8);
+  animation-duration: 1.2s;
+}
+
+@keyframes rule-cfg-radar-sweep {
+  from {
+    --rule-cfg-sweep: 0deg;
+  }
+  to {
+    --rule-cfg-sweep: 360deg;
+  }
+}
+
+/* ===== 03 参数规则：按包 chips ===== */
+.rule-cfg-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.rule-cfg-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  font-size: 13px;
+  font-family: inherit;
+  cursor: pointer;
+  border: 1px solid var(--border-thin);
+  border-radius: 999px;
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  transition: all 0.15s ease;
+}
+
+.rule-cfg-chip:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.rule-cfg-chip.active {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--accent-subtle);
+}
+
+.rule-cfg-chip-label {
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rule-cfg-chip-n {
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  line-height: 16px;
+  padding: 0 6px;
+  border-radius: 8px;
+  background: var(--accent-subtle);
+  color: var(--accent);
+}
+
+/* 03 区空态：虚线框 + 居中引导 */
+.rule-cfg-empty-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 28px 0;
+  margin-bottom: 8px;
+  color: var(--text-tertiary);
+  border: 1px dashed var(--border-thin);
+  border-radius: var(--radius-md);
+}
+
+/* 右栏整体空态（无任何配置） */
+.rule-cfg-empty-main {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: var(--text-tertiary);
+  font-size: 14px;
+}
+
+/* 保存条（03 区 / 弹窗内双处同步渲染；dirty>0 时出现） */
+.rule-cfg-savebar {
+  flex-shrink: 0;
+  margin-top: var(--space-2);
+}
+
+/* 等宽数字文本（统计类辅助信息） */
+.rule-cfg-mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+}
+
+.rule-cfg-mono b {
+  color: var(--text-primary);
+}
+
+/* ===== 参数规则管理弹窗：近全屏尺寸，内部 flex 随视口自适应 ===== */
+.rule-cfg-modal .ant-modal-content {
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
+}
+
+.rule-cfg-modal .ant-modal-body {
+  padding: var(--space-2) var(--space-3);
+}
+
+.rule-cfg-modal-title {
+  font-family: var(--font-display);
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.rule-cfg-modal-hint {
+  font-size: 12px;
+  color: var(--text-tertiary);
+  font-weight: 400;
+}
+
+/* 弹窗主体高度随视口伸缩：无上限，贴近视口全高（modal chrome ≈ 头/尾/内边距合计 ~220px） */
+.rule-cfg-modal-body {
+  display: flex;
+  gap: var(--space-2);
+  height: calc(100vh - 220px);
+  min-height: 420px;
+}
+
+/* 左栏：参数包单选导航 */
+.rule-cfg-modal-side {
+  width: 280px;
+  flex-shrink: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding-right: var(--space-2);
+  border-right: 1px solid var(--border-hairline);
+}
+
+.rule-cfg-side-title.ant-typography {
+  display: block;
+  flex-shrink: 0;
+  margin-bottom: 8px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--text-secondary);
+}
+
+/* 系统分类 tabs（下划线 active，对齐原型 pkg-tabs） */
+.rule-cfg-pkg-tabs {
+  display: flex;
+  gap: 2px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--border-hairline);
+  margin-bottom: 8px;
+}
+
+.rule-cfg-pkg-tabs button {
+  border: none;
+  background: none;
+  padding: 5px 10px;
+  cursor: pointer;
+  font-size: 13px;
+  font-family: inherit;
+  color: var(--text-secondary);
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  transition: color 0.15s ease, border-color 0.15s ease;
+}
+
+.rule-cfg-pkg-tabs button:hover {
+  color: var(--accent);
+}
+
+.rule-cfg-pkg-tabs button.active {
+  color: var(--accent);
+  border-bottom-color: var(--accent);
+  font-weight: 600;
+}
+
+/* 包列表（单选，active 右侧竖条 + 浅底，带已添加计数 badge） */
+.rule-cfg-pkg-list {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.rule-cfg-pkg-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 10px;
+  cursor: pointer;
+  border-radius: var(--radius-sm);
+  font-size: 13px;
+  color: var(--text-secondary);
+  border-right: 2px solid transparent;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.rule-cfg-pkg-item:hover {
+  background: var(--bg-surface);
+}
+
+.rule-cfg-pkg-item.active {
+  background: var(--accent-subtle);
+  color: var(--accent);
+  font-weight: 600;
+  border-right-color: var(--accent);
+}
+
+.rule-cfg-pkg-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rule-cfg-pkg-badge {
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  line-height: 16px;
+  padding: 0 6px;
+  border-radius: 8px;
+  background: var(--bg-surface);
+  color: var(--text-tertiary);
+  border: 1px solid var(--border-hairline);
+}
+
+.rule-cfg-pkg-badge.on {
+  background: var(--accent-subtle);
+  color: var(--accent);
+  border-color: transparent;
+}
+
+.rule-cfg-pkg-item.active .rule-cfg-pkg-badge.on {
+  background: var(--bg-elevated);
+}
+
+/* 包列表加载/空态 */
+.rule-cfg-pkg-status {
+  padding: 20px 0;
+  text-align: center;
+  color: var(--text-tertiary);
+  font-size: 13px;
+}
+
+/* 右栏：搜索工具栏 + 规则表 + 保存条 */
+.rule-cfg-modal-main {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.rule-cfg-modal-toolbar {
+  flex-shrink: 0;
+  margin-bottom: var(--space-2);
+}
+
+.rule-cfg-modal-table {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+}
+
+/* 表格整体绝对定位锚定于 flex 余量区，获得确定高度；
+   内部 flex 链路传导至滚动容器（未传 scroll prop 时滚动容器是 .ant-table-content） */
+.rule-cfg-modal-table .ant-table-wrapper {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.rule-cfg-modal-table .ant-spin-nested-loading,
+.rule-cfg-modal-table .ant-spin-container,
+.rule-cfg-modal-table .ant-table,
+.rule-cfg-modal-table .ant-table-container {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.rule-cfg-modal-table .ant-table-content,
+.rule-cfg-modal-table .ant-table-body {
+  flex: 1;
+  min-height: 0;
+  max-height: none !important;
+  overflow: auto;
+}
+
+/* 版本参数弹窗：禁止横向滚动，名称列 ellipsis 吃剩余宽度 */
+.rule-cfg-modal-table.no-x-scroll .ant-table-content,
+.rule-cfg-modal-table.no-x-scroll .ant-table-body {
+  overflow-x: hidden;
+}
+
+/* 已添加行高亮：accent 同相低透明底色（对齐原型 row-added 语义） */
+.rule-cfg-table .ant-table-tbody > tr.rule-cfg-row-added > td {
+  background: oklch(0.6 0.15 245 / 0.05);
+}
+
+/* 暂存移除（相对 baseline 的更改）：红色低透明底 */
+.rule-cfg-table .ant-table-tbody > tr.rule-cfg-row-changed > td {
+  background: oklch(0.65 0.18 25 / 0.08);
+}
+
+/* 弹窗 footer：左提示 + 右关闭 */
+.rule-cfg-modal-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.rule-cfg-modal-foot-hint {
+  margin-right: auto;
+  font-size: 12px;
+  color: var(--text-tertiary);
+  text-align: left;
+}

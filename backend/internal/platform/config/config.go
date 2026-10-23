@@ -29,8 +29,29 @@ type AppConfig struct {
 
 // DataSourceGroup 多数据源集合。
 type DataSourceGroup struct {
-	Primary  PostgresConfig `mapstructure:"primary"`
-	Telemetry TDConfig      `mapstructure:"telemetry"`
+	Primary   PostgresConfig  `mapstructure:"primary"`
+	Telemetry TDConfig        `mapstructure:"telemetry"`
+	// Judge 判读配置库（SQL Server：B_JUDGE_* / B_ALGORITHM / B_PARAM 等）
+	// 未启用时日报配置页型号/规则/卫星树为空，执行报告会返回明确错误。
+	Judge JudgeSQLServerConfig `mapstructure:"judge"`
+}
+
+// JudgeSQLServerConfig 判读库 SQL Server（可选）。
+type JudgeSQLServerConfig struct {
+	Enabled      bool   `mapstructure:"enabled"`
+	Host         string `mapstructure:"host"`
+	Port         int    `mapstructure:"port"`
+	User         string `mapstructure:"user"`
+	Password     string `mapstructure:"password"`
+	Database     string `mapstructure:"database"`
+	MaxOpenConns int    `mapstructure:"max_open_conns"`
+	MaxIdleConns int    `mapstructure:"max_idle_conns"`
+}
+
+// DSN 返回 SQL Server 连接串（encrypt=disable，对齐源仓）。
+func (c JudgeSQLServerConfig) DSN() string {
+	return fmt.Sprintf("sqlserver://%s:%s@%s:%d?database=%s&encrypt=disable",
+		c.User, c.Password, c.Host, c.Port, c.Database)
 }
 
 // RedisConfig Redis 配置。

@@ -1,0 +1,38 @@
+---
+description: 后端新增/变更 HTTP 接口后，必须同步更新本地接口可视化页目录
+alwaysApply: true
+---
+
+# 本地接口调试页同步（强制）
+
+> 跨编辑器通用约定见仓库根目录 `AGENTS.md`。本规则保证 **Cursor Agent 每次会话**都会加载。
+
+本仓库有本地开发接口可视化页：
+
+- 页面：`frontend/src/modules/dev/ApiExplorerPage.tsx`
+- 目录数据源：`frontend/src/modules/dev/apiCatalog.ts`
+- 类型：`frontend/src/modules/dev/types.ts`
+- 路由：`/dev/api-explorer`（菜单仅非 production 显示）
+
+## 何时必须更新
+
+只要改动了后端 HTTP 路由注册，**同一任务内**必须同步 `apiCatalog.ts`，包括：
+
+- `backend/internal/app/app.go` 的 `registerRoutes`
+- 任意模块 `Register` / `RegisterRoutes` / `RegisterProtected` / `RegisterPublic` / `RegisterAdmin` / `RegisterAuxRoutes`
+- handler 上新增、删除、改 path、改 method、改 query/path/body 参数
+
+## 怎么更新
+
+1. 在 `API_CATALOG` 中增删改对应条目（`id` 稳定唯一，如 `module.action`）。
+2. 字段对齐真实路由：`method`、`path`（含 `/api/v1`）、`category`、`summary`、`auth`（`public` | `jwt` | `admin`）、`query`、`pathParams`、`body.fields`、`contentType`。
+3. 删除接口时从目录移除；改 path/method 时改原条目，不要留僵尸记录。
+4. 文件头注释中的「当前条目数」与数组长度保持一致。
+
+## 完成标准
+
+- [ ] `apiCatalog.ts` 已与本次后端路由变更一致
+- [ ] 分类合理（沿用现有 category，新模块可新增中文分类）
+- [ ] 参数字段来自 handler/DTO，不是臆造
+
+未更新目录即声称完成 = 任务未完成。

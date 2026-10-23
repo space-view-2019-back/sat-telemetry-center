@@ -16,6 +16,16 @@ datasources:
     user: "${TDENGINE_USER}"
     password: "${TDENGINE_PASSWORD}"
     db: "${TDENGINE_DB}"
+  # 判读配置库（SQL Server）；生产通过环境变量注入（enabled=false 时跳过连接）
+  judge:
+    enabled: false
+    host: "${JUDGE_SQLSERVER_HOST}"
+    port: 1433
+    user: "${JUDGE_SQLSERVER_USER}"
+    password: "${JUDGE_SQLSERVER_PASSWORD}"
+    database: "${JUDGE_SQLSERVER_DATABASE}"
+    max_open_conns: 20
+    max_idle_conns: 5
 
 redis:
   host: "${REDIS_HOST}"

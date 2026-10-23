@@ -10,6 +10,8 @@ datasources:
   telemetry:
     host: 127.0.0.1
     db: space_fusion_satellite_test
+  judge:
+    enabled: false
 
 jwt:
   secret: test-secret

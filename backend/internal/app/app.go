@@ -27,6 +27,7 @@ import (
 	"sat-telemetry-eval/backend/internal/modules/judge/outbox"
 	judgesnap "sat-telemetry-eval/backend/internal/modules/judge/snapshot"
 	"sat-telemetry-eval/backend/internal/modules/judge/state"
+	"sat-telemetry-eval/backend/internal/modules/dailyreport"
 	"sat-telemetry-eval/backend/internal/modules/ruleengine"
 	"sat-telemetry-eval/backend/internal/modules/ruleengine/executor"
 	rulesnap "sat-telemetry-eval/backend/internal/modules/ruleengine/snapshot"
@@ -237,6 +238,24 @@ func Run() error {
 		_ = jEngine // 避免未使用告警（已通过 hook 间接使用）
 	}
 
+	// ============ 每日判读报告配置（dailyreport）===========
+	// 判读库：datasources.judge（SQL Server）；过程库：datasources.telemetry（TDengine）
+	var dailyReportHandler *dailyreport.Handler
+	if ds.PG() != nil {
+		drService, drScheduler, drHandler, err := dailyreport.NewWithDB(ds.PG().DB)
+		if err != nil {
+			return fmt.Errorf("init dailyreport: %w", err)
+		}
+		judgeDB := ds.Judge()
+		drService.SetJudgeAdapter(dailyreport.NewJudgeAdapter(judgeDB))
+		if ds.TD() != nil {
+			drService.SetTDengine(ds.TD())
+		}
+		drScheduler.Start()
+		dailyReportHandler = drHandler
+		dailyreport.SetAuxiliaryHandlers(dailyreport.NewAuxiliaryHandlers(judgeDB, ds.PG().DB))
+	}
+
 	// ============ 钉钉同步：部门 / 日志 / 调度 ============
 	syncRepo := dingtalk_sync.NewRepository(ds.PG())
 	var syncSvc *dingtalk_sync.Service
@@ -286,6 +305,7 @@ func Run() error {
 		InterpretationHandler: interpretationHandler,
 		DatacenterHandler:   datacenterHandler,
 		JudgeHandler:        judgeHandler,
+		DailyReportHandler:  dailyReportHandler,
 	})
 
 	srv := &http.Server{
@@ -330,8 +350,14 @@ type Deps struct {
 	InterpretationHandler *interpretation.Handler
 	DatacenterHandler    *datacenter.Handler
 	JudgeHandler         *judge.Handler
+	DailyReportHandler   *dailyreport.Handler
 }
 
+// registerRoutes 注册全部 HTTP 路由。
+//
+// AI / 开发者注意（强制）：增删改此处或各模块 Register* 路由后，必须同步更新
+// frontend/src/modules/dev/apiCatalog.ts（本地调试页 /dev/api-explorer）。
+// 详见仓库根目录 AGENTS.md。
 func registerRoutes(r *gin.Engine, d *Deps) {
 	r.GET("/health", func(c *gin.Context) {
 		response.OK(c, gin.H{
@@ -382,6 +408,12 @@ func registerRoutes(r *gin.Engine, d *Deps) {
 	if d.JudgeHandler != nil {
 		d.JudgeHandler.RegisterPublic(v1)
 		d.JudgeHandler.RegisterProtected(protected)
+	}
+	// 每日判读报告配置（daily-report）：所有已登录用户均可访问
+	if d.DailyReportHandler != nil {
+		dailyreport.RegisterRoutes(protected, d.DailyReportHandler)
+		// judge 辅助接口（型号 / 数据版本 / 参数包 / 授权卫星）同样在 daily-report 下提供
+		dailyreport.RegisterAuxRoutes(protected)
 	}
 }
 

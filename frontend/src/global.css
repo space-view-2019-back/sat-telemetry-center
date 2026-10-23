@@ -1,0 +1,82 @@
+/* ============================================
+ * 全局样式 — 设计 Token + 高度链
+ * Token 对齐 sat-telemetry-eval（报表页依赖 --bg-canvas 等变量）
+ * ============================================ */
+
+:root {
+  /* 暖色纸张背景，非纯白 */
+  --bg-canvas: oklch(0.985 0.004 80);
+  --bg-surface: oklch(0.995 0.002 80);
+  --bg-elevated: oklch(1 0 0);
+
+  /* 文字层级 */
+  --text-primary: oklch(0.2 0.03 260);
+  --text-secondary: oklch(0.48 0.02 260);
+  --text-tertiary: oklch(0.65 0.01 260);
+
+  /* 品牌色 — 与 Ant Design primary #1890ff 一致 */
+  --accent: oklch(0.6 0.15 245);
+  --accent-subtle: oklch(0.93 0.03 245);
+
+  /* 边界 */
+  --border-thin: oklch(0.9 0.005 260 / 0.6);
+  --border-hairline: oklch(0.92 0.005 260 / 0.4);
+
+  /* 间距 (8pt 网格) */
+  --space-1: 8px;
+  --space-2: 16px;
+  --space-3: 24px;
+  --space-4: 32px;
+  --space-5: 40px;
+  --space-6: 48px;
+  --space-8: 64px;
+
+  /* 字体 */
+  --font-display:
+    "Space Grotesk", -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+  --font-body:
+    -apple-system, "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
+  --font-mono:
+    "JetBrains Mono", "SFMono-Regular", Consolas, "Liberation Mono", Menlo,
+    monospace;
+
+  /* 阴影 */
+  --shadow-sm: 0 1px 2px oklch(0.2 0.03 260 / 0.04);
+  --shadow-md: 0 4px 12px oklch(0.2 0.03 260 / 0.06);
+  --shadow-lg: 0 8px 24px oklch(0.2 0.03 260 / 0.08);
+
+  /* 圆角 */
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 10px;
+}
+
+/* 全局高度链：去掉浏览器默认 body margin，避免 100vh 布局撑出页面滚动条 */
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body {
+  overflow: hidden;
+  font-family: var(--font-body);
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--text-primary);
+  background: var(--bg-canvas);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+#root {
+  overflow: hidden;
+}
+
+/* 卫星报表内容区：与页面 canvas 同底，避免透明露白 */
+.layout-reports-fill .ant-pro-layout-content {
+  background: var(--bg-canvas) !important;
+}

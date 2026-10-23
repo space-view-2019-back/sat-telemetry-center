@@ -1,0 +1,886 @@
+/* API Explorer — Frontend Super (反 AI 模板味)
+ * 暖纸底 · OKLCH · 8pt 网格 · 极端字重对比 · CSS-first 动效
+ */
+
+@import url('https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500;700&family=Space+Grotesk:wght@300;500;700&display=swap');
+
+.api-exp-page {
+  --ae-ink: oklch(0.22 0.035 55);
+  --ae-mute: oklch(0.5 0.02 55);
+  --ae-faint: oklch(0.72 0.015 55);
+  --ae-paper: oklch(0.975 0.008 75);
+  --ae-panel: oklch(0.99 0.004 75);
+  --ae-line: oklch(0.88 0.012 55 / 0.55);
+  --ae-accent: oklch(0.48 0.14 35);
+  --ae-accent-soft: oklch(0.94 0.03 35);
+  --ae-ok: oklch(0.55 0.12 155);
+  --ae-bad: oklch(0.55 0.17 25);
+  --ae-get: oklch(0.52 0.11 155);
+  --ae-post: oklch(0.5 0.12 250);
+  --ae-put: oklch(0.55 0.13 70);
+  --ae-patch: oklch(0.52 0.1 85);
+  --ae-delete: oklch(0.52 0.16 25);
+  --ae-shadow: 0 1px 0 oklch(0.3 0.02 55 / 0.04), 0 8px 24px oklch(0.3 0.02 55 / 0.05);
+  --ae-radius: 2px;
+
+  box-sizing: border-box;
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3) var(--space-3);
+  overflow: hidden;
+  background:
+    radial-gradient(1200px 400px at 0% 0%, oklch(0.95 0.02 35 / 0.35), transparent 60%),
+    var(--ae-paper);
+  color: var(--ae-ink);
+  font-family: 'Space Grotesk', var(--font-body);
+}
+
+/* —— 页头：一词标题 + 斜体强调 —— */
+.api-exp-hero {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+  flex-shrink: 0;
+  padding-bottom: var(--space-1);
+  border-bottom: 1px solid var(--ae-line);
+}
+
+.api-exp-title {
+  margin: 0;
+  font-family: 'Space Grotesk', sans-serif;
+  font-weight: 700;
+  font-size: clamp(1.75rem, 3vw, 2.25rem);
+  letter-spacing: -0.04em;
+  line-height: 1;
+  color: var(--ae-ink);
+}
+
+.api-exp-title em {
+  font-family: 'Instrument Serif', Georgia, serif;
+  font-style: italic;
+  font-weight: 400;
+  color: var(--ae-accent);
+  margin-right: 0.12em;
+}
+
+.api-exp-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: 12px;
+  font-weight: 300;
+  color: var(--ae-mute);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.api-exp-meta-count {
+  font-family: 'JetBrains Mono', var(--font-mono);
+  font-weight: 500;
+  font-size: 13px;
+  color: var(--ae-ink);
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.api-exp-meta-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ae-accent);
+  box-shadow: 0 0 0 3px var(--ae-accent-soft);
+}
+
+/* —— 主体双栏 —— */
+.api-exp {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 360px 1fr;
+  gap: var(--space-2);
+}
+
+.api-exp-side,
+.api-exp-main {
+  min-height: 0;
+  border: 1px solid var(--ae-line);
+  background: var(--ae-panel);
+  box-shadow: var(--ae-shadow);
+  border-radius: var(--ae-radius);
+}
+
+.api-exp-side {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  overflow: hidden;
+}
+
+.api-exp-search {
+  padding: var(--space-1);
+  border-bottom: 1px solid var(--ae-line);
+}
+
+.api-exp-search .ant-input-affix-wrapper {
+  border: none !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  border-radius: 0 !important;
+  padding: 6px 4px !important;
+  font-family: 'Space Grotesk', var(--font-body);
+}
+
+.api-exp-search .ant-input-affix-wrapper input {
+  font-weight: 300;
+  letter-spacing: 0.01em;
+}
+
+.api-exp-search .ant-input-affix-wrapper:hover,
+.api-exp-search .ant-input-affix-wrapper-focused {
+  background: oklch(0.96 0.01 75) !important;
+}
+
+.api-exp-cats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: var(--space-1);
+  max-height: 128px;
+  overflow: auto;
+  border-bottom: 1px solid var(--ae-line);
+  scrollbar-width: thin;
+}
+
+.api-exp-cat {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--ae-line);
+  background: transparent;
+  padding: 4px 10px;
+  cursor: pointer;
+  font-family: 'Space Grotesk', sans-serif;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--ae-mute);
+  border-radius: var(--ae-radius);
+  transition: color 0.15s ease, border-color 0.15s ease, background 0.15s ease;
+}
+
+.api-exp-cat:hover {
+  color: var(--ae-ink);
+  border-color: oklch(0.75 0.02 55 / 0.7);
+}
+
+.api-exp-cat.active {
+  color: var(--ae-accent);
+  border-color: color-mix(in oklch, var(--ae-accent) 45%, transparent);
+  background: var(--ae-accent-soft);
+}
+
+.api-exp-cat-n {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--ae-faint);
+}
+
+.api-exp-cat.active .api-exp-cat-n {
+  color: var(--ae-accent);
+}
+
+.api-exp-list {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  scrollbar-width: thin;
+}
+
+.api-exp-item {
+  display: grid;
+  grid-template-columns: 52px 1fr;
+  gap: 10px;
+  align-items: start;
+  text-align: left;
+  border: none;
+  border-bottom: 1px solid var(--ae-line);
+  background: transparent;
+  padding: 10px 12px;
+  cursor: pointer;
+  transition: background 0.12s ease;
+  position: relative;
+}
+
+.api-exp-item::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: transparent;
+  transition: background 0.12s ease;
+}
+
+.api-exp-item:hover {
+  background: oklch(0.97 0.006 75);
+}
+
+.api-exp-item.active {
+  background: oklch(0.965 0.012 35);
+}
+
+.api-exp-item.active::before {
+  background: var(--ae-accent);
+}
+
+.api-exp-method {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  line-height: 1.6;
+  text-align: center;
+  border: 1px solid var(--ae-line);
+  border-radius: var(--ae-radius);
+  padding: 1px 0;
+  color: var(--ae-mute);
+  background: oklch(0.98 0.004 75);
+}
+
+.api-exp-method[data-m='GET'] {
+  color: var(--ae-get);
+  border-color: color-mix(in oklch, var(--ae-get) 35%, transparent);
+}
+.api-exp-method[data-m='POST'] {
+  color: var(--ae-post);
+  border-color: color-mix(in oklch, var(--ae-post) 35%, transparent);
+}
+.api-exp-method[data-m='PUT'] {
+  color: var(--ae-put);
+  border-color: color-mix(in oklch, var(--ae-put) 35%, transparent);
+}
+.api-exp-method[data-m='PATCH'] {
+  color: var(--ae-patch);
+  border-color: color-mix(in oklch, var(--ae-patch) 35%, transparent);
+}
+.api-exp-method[data-m='DELETE'] {
+  color: var(--ae-delete);
+  border-color: color-mix(in oklch, var(--ae-delete) 35%, transparent);
+}
+
+.api-exp-item-main {
+  min-width: 0;
+}
+
+.api-exp-item-path {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  font-weight: 500;
+  word-break: break-all;
+  color: var(--ae-ink);
+  line-height: 1.45;
+}
+
+.api-exp-item-summary {
+  font-size: 12px;
+  font-weight: 300;
+  color: var(--ae-mute);
+  margin-top: 2px;
+  line-height: 1.4;
+}
+
+.api-exp-empty {
+  padding: var(--space-4);
+  text-align: center;
+  color: var(--ae-mute);
+  font-weight: 300;
+  font-size: 13px;
+}
+
+/* —— 右侧主区 —— */
+.api-exp-main {
+  position: relative;
+  overflow: auto;
+  padding: var(--space-2) var(--space-3);
+  display: flex;
+  flex-direction: column;
+}
+
+/* 创意锚点：巨型 METHOD 水印 */
+.api-exp-glyph {
+  position: absolute;
+  right: -2%;
+  top: 8%;
+  font-family: 'Space Grotesk', sans-serif;
+  font-weight: 700;
+  font-size: clamp(6rem, 18vw, 11rem);
+  line-height: 0.85;
+  letter-spacing: -0.06em;
+  color: oklch(0.92 0.01 55 / 0.45);
+  pointer-events: none;
+  user-select: none;
+  z-index: 0;
+  transform: rotate(-6deg);
+  transition: color 0.25s ease;
+}
+
+.api-exp-glyph[data-m='GET'] {
+  color: color-mix(in oklch, var(--ae-get) 12%, transparent);
+}
+.api-exp-glyph[data-m='POST'] {
+  color: color-mix(in oklch, var(--ae-post) 12%, transparent);
+}
+.api-exp-glyph[data-m='PUT'] {
+  color: color-mix(in oklch, var(--ae-put) 12%, transparent);
+}
+.api-exp-glyph[data-m='PATCH'] {
+  color: color-mix(in oklch, var(--ae-patch) 12%, transparent);
+}
+.api-exp-glyph[data-m='DELETE'] {
+  color: color-mix(in oklch, var(--ae-delete) 12%, transparent);
+}
+
+.api-exp-main > *:not(.api-exp-glyph) {
+  position: relative;
+  z-index: 1;
+}
+
+.api-exp-head {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: var(--space-2);
+  padding-bottom: var(--space-2);
+  border-bottom: 1px solid var(--ae-line);
+}
+
+.api-exp-head-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.api-exp-pill {
+  display: inline-flex;
+  align-items: center;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  padding: 3px 8px;
+  border: 1px solid var(--ae-line);
+  border-radius: var(--ae-radius);
+  color: var(--ae-mute);
+  background: oklch(0.98 0.004 75);
+}
+
+.api-exp-path {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ae-ink);
+  word-break: break-all;
+}
+
+.api-exp-path button {
+  margin-left: 6px;
+  border: none;
+  background: none;
+  color: var(--ae-accent);
+  cursor: pointer;
+  font-size: 11px;
+  font-family: 'Space Grotesk', sans-serif;
+  font-weight: 500;
+  padding: 0;
+  opacity: 0.7;
+  transition: opacity 0.15s ease;
+}
+
+.api-exp-path button:hover {
+  opacity: 1;
+}
+
+.api-exp-summary {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 300;
+  color: var(--ae-mute);
+  line-height: 1.5;
+}
+
+.api-exp-summary code {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--ae-faint);
+  margin-left: 8px;
+}
+
+.api-exp-section-title {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-family: 'Space Grotesk', sans-serif;
+  font-weight: 700;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  margin: var(--space-2) 0 var(--space-1);
+  color: var(--ae-ink);
+}
+
+.api-exp-section-title span {
+  font-weight: 300;
+  letter-spacing: 0;
+  text-transform: none;
+  font-size: 12px;
+  color: var(--ae-mute);
+}
+
+.api-exp-params .ant-form-item {
+  margin-bottom: 10px;
+}
+
+.api-exp-params .ant-form-item-label > label {
+  font-family: 'Space Grotesk', var(--font-body);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.api-exp-param-label {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 4px;
+}
+
+.api-exp-param-zh {
+  font-family: 'Space Grotesk', var(--font-body);
+  font-weight: 500;
+  color: var(--ae-ink);
+}
+
+.api-exp-param-en {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--ae-mute);
+  margin-left: 4px;
+}
+
+.api-exp-req {
+  font-size: 11px;
+  color: var(--ae-bad);
+  font-weight: 700;
+}
+
+.api-exp-hint {
+  font-weight: 300;
+  color: var(--ae-mute);
+  margin-left: 6px;
+  font-family: var(--font-body);
+  font-size: 12px;
+}
+
+.api-exp-body.ant-input {
+  font-family: 'JetBrains Mono', monospace !important;
+  font-size: 12px !important;
+  line-height: 1.55 !important;
+  border-radius: var(--ae-radius) !important;
+  border-color: var(--ae-line) !important;
+  background: oklch(0.985 0.006 75) !important;
+  min-height: 180px;
+}
+
+.api-exp-body.ant-input:focus,
+.api-exp-body.ant-input:hover {
+  border-color: color-mix(in oklch, var(--ae-accent) 40%, var(--ae-line)) !important;
+  box-shadow: none !important;
+}
+
+.api-exp-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+
+.api-exp-send {
+  appearance: none;
+  border: none;
+  cursor: pointer;
+  font-family: 'Space Grotesk', sans-serif;
+  font-weight: 700;
+  font-size: 13px;
+  letter-spacing: 0.02em;
+  padding: 10px 20px;
+  border-radius: var(--ae-radius);
+  color: oklch(0.98 0.01 75);
+  background: var(--ae-ink);
+  transition: background 0.15s ease, transform 0.1s ease;
+}
+
+.api-exp-send:hover:not(:disabled) {
+  background: var(--ae-accent);
+}
+
+.api-exp-send:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.api-exp-send:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.api-exp-send[data-loading='true'] {
+  position: relative;
+  padding-right: 36px;
+}
+
+.api-exp-send[data-loading='true']::after {
+  content: '';
+  position: absolute;
+  right: 14px;
+  top: 50%;
+  width: 10px;
+  height: 10px;
+  margin-top: -5px;
+  border: 1.5px solid oklch(0.98 0.01 75 / 0.35);
+  border-top-color: oklch(0.98 0.01 75);
+  border-radius: 50%;
+  animation: ae-spin 0.6s linear infinite;
+}
+
+@keyframes ae-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.api-exp-actions-note {
+  font-size: 12px;
+  font-weight: 300;
+  color: var(--ae-mute);
+  max-width: 320px;
+  line-height: 1.4;
+}
+
+/* —— 响应区 —— */
+.api-exp-resp {
+  margin-top: var(--space-2);
+  flex: 1;
+  min-height: 160px;
+  display: flex;
+  flex-direction: column;
+}
+
+.api-exp-resp-status {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 10px;
+  margin-left: auto;
+}
+
+.api-exp-status-code {
+  font-family: 'Instrument Serif', Georgia, serif;
+  font-style: italic;
+  font-size: 22px;
+  line-height: 1;
+  font-weight: 400;
+}
+
+.api-exp-status-code.ok {
+  color: var(--ae-ok);
+}
+.api-exp-status-code.bad {
+  color: var(--ae-bad);
+}
+
+.api-exp-status-ms {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  color: var(--ae-mute);
+}
+
+.api-exp-json {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--ae-radius);
+  border: 1px solid oklch(0.3 0.02 55);
+  background: oklch(0.22 0.02 55);
+  overflow: hidden;
+}
+
+.api-exp-json.is-fullscreen {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  z-index: 10000;
+  border-radius: 0;
+  border: none;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.api-exp-json-placeholder {
+  min-height: 200px;
+  max-height: 380px;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.api-exp-json-bar {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid oklch(0.3 0.02 55);
+  background: oklch(0.18 0.02 55);
+  position: sticky;
+  top: 0;
+  z-index: 2;
+}
+
+.api-exp-json.is-fullscreen .api-exp-json-bar {
+  position: relative;
+  flex: 0 0 auto;
+  z-index: 3;
+  box-shadow: 0 1px 0 oklch(0.3 0.02 55);
+}
+
+.api-exp-json-bar-meta {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  color: oklch(0.62 0.02 55);
+}
+
+.api-exp-json-bar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.api-exp-json-btn {
+  appearance: none;
+  border: 1px solid oklch(0.38 0.02 55);
+  background: transparent;
+  color: oklch(0.82 0.02 75);
+  font-family: 'Space Grotesk', sans-serif;
+  font-size: 11px;
+  font-weight: 500;
+  padding: 3px 8px;
+  border-radius: var(--ae-radius);
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+
+.api-exp-json-btn:hover {
+  background: oklch(0.28 0.02 55);
+  border-color: oklch(0.5 0.04 35);
+}
+
+.api-exp-json-btn-primary {
+  border-color: color-mix(in oklch, var(--ae-accent) 50%, transparent);
+  color: oklch(0.88 0.04 35);
+}
+
+.api-exp-resp-body {
+  flex: 1;
+  margin: 0;
+  padding: var(--space-2);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 12px;
+  line-height: 22px;
+  background: transparent;
+  color: oklch(0.9 0.02 75);
+  max-height: 380px;
+  min-height: 160px;
+  overflow: auto;
+  border: none;
+  border-radius: 0;
+  scrollbar-width: thin;
+}
+
+.api-exp-json .api-exp-resp-body[data-empty='true'] {
+  max-height: 380px;
+}
+
+.api-exp-resp-body[data-empty='true'] {
+  color: oklch(0.55 0.02 55);
+  font-weight: 400;
+  white-space: pre-wrap;
+}
+
+.api-exp-json-scroller {
+  flex: 1;
+  min-height: 0;
+  padding: 8px 10px 12px;
+  max-height: 380px;
+}
+
+.api-exp-json.is-fullscreen .api-exp-json-scroller {
+  max-height: none;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+}
+
+/* 虚拟滚动 */
+.api-exp-resp-virt {
+  position: relative;
+  overflow: auto;
+  contain: paint;
+}
+
+.api-exp-resp-virt-spacer {
+  position: relative;
+  box-sizing: border-box;
+}
+
+.api-exp-resp-virt-window {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  will-change: transform;
+  box-sizing: border-box;
+}
+
+.api-exp-json-row {
+  display: flex;
+  align-items: center;
+  white-space: pre;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 12px;
+  line-height: 22px;
+  box-sizing: border-box;
+  min-width: 0;
+}
+
+.api-exp-json-fold {
+  flex: 0 0 16px;
+  width: 16px;
+  height: 16px;
+  margin-right: 2px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: oklch(0.65 0.03 55);
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+  transform: rotate(0deg);
+  transition: transform 0.12s ease, color 0.12s ease;
+}
+
+.api-exp-json-fold.is-open {
+  transform: rotate(90deg);
+  color: oklch(0.78 0.06 35);
+}
+
+.api-exp-json-fold:hover {
+  color: oklch(0.9 0.05 35);
+}
+
+.api-exp-json-fold-spacer {
+  flex: 0 0 18px;
+}
+
+.api-exp-json-key {
+  color: oklch(0.78 0.08 55);
+}
+
+.api-exp-json-index {
+  color: oklch(0.62 0.04 250);
+}
+
+.api-exp-json-colon,
+.api-exp-json-comma {
+  color: oklch(0.55 0.02 55);
+}
+
+.api-exp-json-val.is-brace {
+  color: oklch(0.85 0.02 75);
+}
+
+.api-exp-json-val.is-string {
+  color: oklch(0.78 0.12 145);
+}
+
+.api-exp-json-val.is-number {
+  color: oklch(0.78 0.1 250);
+}
+
+.api-exp-json-val.is-keyword {
+  color: oklch(0.72 0.12 35);
+}
+
+.api-exp-json-val.is-summary {
+  color: oklch(0.7 0.04 75);
+  font-style: italic;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .api-exp-json-fold {
+    transition: none;
+  }
+}
+
+@media (max-width: 960px) {
+  .api-exp-page {
+    height: auto;
+    min-height: 0;
+    overflow: auto;
+  }
+
+  .api-exp {
+    grid-template-columns: 1fr;
+  }
+
+  .api-exp-side {
+    max-height: 360px;
+  }
+
+  .api-exp-glyph {
+    font-size: 5rem;
+    opacity: 0.5;
+  }
+
+  .api-exp-hero {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .api-exp-cat,
+  .api-exp-item,
+  .api-exp-item::before,
+  .api-exp-send,
+  .api-exp-glyph,
+  .api-exp-path button {
+    transition: none;
+  }
+
+  .api-exp-send[data-loading='true']::after {
+    animation: none;
+  }
+}

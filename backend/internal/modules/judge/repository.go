@@ -215,14 +215,14 @@ func (r *Repository) GetRuleByCode(ctx context.Context, tenantID, code string) (
 	return &rec, nil
 }
 
-// ListRules 列表查询（可选关键字 / 状态 / 参数 code 过滤）。
+// ListRules 列表查询（可选关键字 / 状态 / 参数 code / 卫星 id 过滤）。
 func (r *Repository) ListRules(ctx context.Context, q ListRuleReq) ([]rule.RuleRecord, int64, error) {
 	page := q.Page
 	if page <= 0 {
 		page = 1
 	}
 	pageSize := q.PageSize
-	if pageSize <= 0 || pageSize > 200 {
+	if pageSize <= 0 || pageSize > 100000 {
 		pageSize = 20
 	}
 
@@ -249,6 +249,11 @@ func (r *Repository) ListRules(ctx context.Context, q ListRuleReq) ([]rule.RuleR
 			"EXISTS (SELECT 1 FROM judge_rule_dependency d WHERE d.revision_id = j.current_revision_id AND rv.status = 'PUBLISHED' AND d.parameter_code = $%d)",
 			idx))
 		args = append(args, q.ParamCode)
+		idx++
+	}
+	if q.SatelliteID != nil {
+		where = append(where, fmt.Sprintf("j.satellite_id = $%d", idx))
+		args = append(args, *q.SatelliteID)
 		idx++
 	}
 	whereSQL := strings.Join(where, " AND ")

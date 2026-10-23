@@ -95,6 +95,8 @@ export interface ListRulesParams {
   keyword?: string;
   status?: 'DRAFT' | 'PUBLISHED' | 'DISABLED' | 'DELETED';
   paramCode?: string;
+  /** 可选；按规则绑定的卫星主键精确过滤 */
+  satelliteId?: number | string;
   page?: number;
   page_size?: number;
 }

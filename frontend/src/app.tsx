@@ -19,6 +19,7 @@
  */
 
 import React from 'react';
+import './global.css';
 
 /**
  * render 钩子：拦截应用渲染入口。
