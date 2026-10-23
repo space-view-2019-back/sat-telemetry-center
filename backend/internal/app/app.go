@@ -19,6 +19,7 @@ import (
 	"sat-telemetry-eval/backend/internal/modules/auth"
 	"sat-telemetry-eval/backend/internal/modules/datacenter"
 	"sat-telemetry-eval/backend/internal/modules/dingtalk_sync"
+	"sat-telemetry-eval/backend/internal/modules/fault_disposal"
 	"sat-telemetry-eval/backend/internal/modules/interpretation"
 	"sat-telemetry-eval/backend/internal/modules/judge"
 	"sat-telemetry-eval/backend/internal/modules/judge/cache"
@@ -198,7 +199,7 @@ func Run() error {
 		jSvc := judge.NewService(jRepo, jParamRepo, jSatRepo)
 
 		// Redis 状态 + 倒排索引
-		jStore, storeErr := state.NewRedisStore(rdb, 24*time.Hour, 10*time.Minute)
+		jStore, storeErr := state.NewRedisStore(rdb, 24*time.Hour)
 		if storeErr != nil {
 			loggr.Warn("judge state store init failed", "err", storeErr)
 		}
@@ -206,7 +207,7 @@ func Run() error {
 		jSnap := judgesnap.NewRedisBuilder(jStore)
 		jRuleCache := cache.NewRuleCache(15 * time.Minute)
 		jProgCache := cache.NewProgramCache(time.Hour, 1024)
-		jEngine := judge.NewEngine(jRepo, jStore, jIndex, jSnap, jRuleCache, jProgCache)
+		jEngine := judge.NewEngine(jRepo, jStore, jIndex, jSnap, jRuleCache, jProgCache, loggr)
 
 		// 启动 Outbox dispatcher（异步）
 		jDispatcher := outbox.NewDispatcher(jRepo, jIndex, 3*time.Second, 50)
@@ -216,21 +217,19 @@ func Run() error {
 			}
 		}()
 
-		// 接入 interpretation：参数数据成功入库后异步触发判读
-		if interpSvc != nil {
-			interpSvc.SetJudgeHook(func(ctx context.Context, ev struct {
-				EventID       string
-				TenantID      string
-				DeviceID      string
-				ParameterCode string
-				Value         float64
-				Quality       string
-				Sequence      int64
-				SampleTime    int64
-				ReceiveTime   int64
-				TraceID       string
-			}) error {
-				return jEngine.HandleDataEvent(ctx, judgeDataEvent(ev))
+		// 接入 interpretation：参数数据成功入库后分两步走判读
+		//   1. 同步：最新遥测参数写入 Redis（judge:param:{tenant}:{satellite}:{code}）
+		//   2. 异步：命中规则缓存才取依赖参数最新值判读并入库
+		if interpSvc != nil && storeErr == nil {
+			interpSvc.SetStateHook(func(ctx context.Context, evs []interpJudgeEvent) ([]bool, error) {
+				des := make([]judgemodel.DataEvent, 0, len(evs))
+				for _, ev := range evs {
+					des = append(des, judgeDataEvent(ev))
+				}
+				return jEngine.SyncParamStates(ctx, des)
+			})
+			interpSvc.SetJudgeHook(func(ctx context.Context, ev interpJudgeEvent) error {
+				return jEngine.JudgeEvent(ctx, judgeDataEvent(ev))
 			})
 		}
 
@@ -254,6 +253,18 @@ func Run() error {
 		drScheduler.Start()
 		dailyReportHandler = drHandler
 		dailyreport.SetAuxiliaryHandlers(dailyreport.NewAuxiliaryHandlers(judgeDB, ds.PG().DB))
+	}
+
+	// ============ 故障处置流程配置（fault_disposal）============
+	// 参数白名单与卫星反查直接复用判读中心对 b_param / b_satellite 的只读实现：
+	// 同一张表、同一套过滤规则（para_type <> 11），无需重复实现。
+	var faultDisposalHandler *fault_disposal.Handler
+	if ds.PG() != nil {
+		fdRepo := fault_disposal.NewRepository(ds.PG())
+		fdSvc := fault_disposal.NewService(fdRepo,
+			judge.NewSatelliteRepoPG(ds.PG()),
+			judge.NewParamRepoPG(ds.PG()))
+		faultDisposalHandler = fault_disposal.NewHandler(fdSvc)
 	}
 
 	// ============ 钉钉同步：部门 / 日志 / 调度 ============
@@ -305,7 +316,8 @@ func Run() error {
 		InterpretationHandler: interpretationHandler,
 		DatacenterHandler:   datacenterHandler,
 		JudgeHandler:        judgeHandler,
-		DailyReportHandler:  dailyReportHandler,
+		DailyReportHandler:   dailyReportHandler,
+		FaultDisposalHandler: faultDisposalHandler,
 	})
 
 	srv := &http.Server{
@@ -329,6 +341,10 @@ func Run() error {
 	if syncScheduler != nil {
 		_ = syncScheduler.Stop(context.Background())
 	}
+	// 判读中心：取消后台 context 并等待异步建表 / 判读任务收尾。
+	if interpSvc != nil {
+		interpSvc.Shutdown()
+	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -351,6 +367,7 @@ type Deps struct {
 	DatacenterHandler    *datacenter.Handler
 	JudgeHandler         *judge.Handler
 	DailyReportHandler   *dailyreport.Handler
+	FaultDisposalHandler *fault_disposal.Handler
 }
 
 // registerRoutes 注册全部 HTTP 路由。
@@ -415,6 +432,10 @@ func registerRoutes(r *gin.Engine, d *Deps) {
 		// judge 辅助接口（型号 / 数据版本 / 参数包 / 授权卫星）同样在 daily-report 下提供
 		dailyreport.RegisterAuxRoutes(protected)
 	}
+	// 故障处置流程配置：所有已登录用户均可访问
+	if d.FaultDisposalHandler != nil {
+		d.FaultDisposalHandler.RegisterProtected(protected)
+	}
 }
 
 func corsMiddleware() gin.HandlerFunc {
@@ -463,8 +484,11 @@ func hostnameNodeID() int64 {
 	return int64(h.Sum64() & 0xFFFF) // mask to 16 bits
 }
 
-// judgeDataEvent 把 interpretation 注入的简化事件转成 judge.model.DataEvent。
-func judgeDataEvent(ev struct {
+// interpJudgeEvent 与 interpretation.judgeEvent 完全同形的本地别名。
+//
+// 目的与 judgeDataEvent 一致：让 app 在装配期完成跨模块接线，
+// 而 interpretation 与 judge 两个业务模块互不直接依赖。
+type interpJudgeEvent = struct {
 	EventID       string
 	TenantID      string
 	DeviceID      string
@@ -475,7 +499,10 @@ func judgeDataEvent(ev struct {
 	SampleTime    int64
 	ReceiveTime   int64
 	TraceID       string
-}) judgemodel.DataEvent {
+}
+
+// judgeDataEvent 把 interpretation 注入的简化事件转成 judge.model.DataEvent。
+func judgeDataEvent(ev interpJudgeEvent) judgemodel.DataEvent {
 	q := judgeModelQuality(ev.Quality)
 	return judgemodel.DataEvent{
 		EventID:        ev.EventID,

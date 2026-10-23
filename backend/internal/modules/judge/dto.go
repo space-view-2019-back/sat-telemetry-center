@@ -134,7 +134,10 @@ type RuleListItem struct {
 	SatelliteCode      string    `json:"satelliteCode,omitempty"`
 	// SatelliteID 规则绑定的卫星主键（可空）；前端编辑时直接用它请求
 	// /platform/satellites/{satelliteId}/tree，无需再拉全量卫星列表做 code→id 反查。
-	SatelliteID        *int64    `json:"satelliteId,omitempty"`
+	//
+	// 必须以**字符串**下发：雪花 ID 普遍超过 JS 的安全整数范围（2^53），
+	// 按 JSON number 传输会被 JSON.parse 丢精度，前端拼出的 tree 接口 URL 是错的 ID。
+	SatelliteID        *string   `json:"satelliteId,omitempty"`
 	CreatedAt          time.Time `json:"createdAt"`
 	UpdatedAt          time.Time `json:"updatedAt"`
 }

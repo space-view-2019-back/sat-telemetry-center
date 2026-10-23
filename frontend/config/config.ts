@@ -56,6 +56,10 @@ export default defineConfig({
         { path: '/reports/detail/:id', component: '@/modules/reports/DailyReportPage' },
         { path: '/reports/config', component: '@/modules/reports/RuleConfigPage' },
 
+        // 故障处置配置：菜单进入列表页；新增 / 编辑进入独立编辑页（画布）
+        { path: '/fault-disposal', component: '@/modules/fault-disposal/FaultDisposalListPage' },
+        { path: '/fault-disposal/:id', component: '@/modules/fault-disposal/FaultDisposalConfig' },
+
         // 本地开发：接口可视化调试（生产构建仍可访问路由，菜单仅在非 production 展示）
         { path: '/dev/api-explorer', component: '@/modules/dev/ApiExplorerPage' },
       ],

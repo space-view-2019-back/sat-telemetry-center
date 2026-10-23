@@ -81,6 +81,19 @@ func (s *Service) resolveSatelliteID(ctx context.Context, def *rule.RuleDefiniti
 	return nil
 }
 
+// formatSatelliteIDPtr 把可空的卫星主键转为字符串指针。
+//
+// 为什么必须转字符串：b_satellite.id 是雪花 ID，普遍大于 JS 的安全整数上限（2^53）。
+// 若按 JSON number 下发，前端 JSON.parse 会丢精度（...728 → ...730），
+// 拼出的 /platform/satellites/{id}/tree 是错的 ID，表现为参数树重复请求 / 回显失败。
+func formatSatelliteIDPtr(id *int64) *string {
+	if id == nil {
+		return nil
+	}
+	s := strconv.FormatInt(*id, 10)
+	return &s
+}
+
 // ruleCompilerVersions 返回 expr_version / compiler_version / host_registry_version / normalization_policy_version。
 func ruleCompilerVersions() (string, string, string, string) {
 	return exprhost.ExprVersion, exprhost.CompilerVersion, exprhost.HostRegistryVersion, exprhost.NormalizationPolicyVersion
@@ -255,6 +268,11 @@ func (s *Service) Publish(ctx context.Context, ruleID int64, operator string) (i
 		"previous":    depToSlotMap(dep, "PREVIOUS"),
 		"scopes":      scopeToMap(scopes),
 	}
+	// 带上上一个已发布版本：倒排索引是 SADD 语义，dispatcher 需要据此把旧
+	// revision 摘除，否则旧版本会继续参与判读（同一 rule_id 产出多行结果）。
+	if prevRev, _ := s.repo.GetPublishedRevisionID(ctx, ruleID); prevRev != nil && *prevRev != revisionID {
+		payload["previousRevisionId"] = *prevRev
+	}
 	// 计算下一个 event_version
 	nextVer, _ := s.repo.GetNextOutboxVersion(ctx, ruleID)
 
@@ -290,6 +308,24 @@ func scopeToMap(scopes []rule.ScopeRecord) []map[string]string {
 	return out
 }
 
+// ruleIndexPayload 构造索引维护所需的 outbox payload。
+//
+// dispatcher 依赖 current / previous / scopes 才知道要操作哪些索引 key：
+// 缺了这些字段，RULE_PUBLISHED 加不进索引、RULE_DISABLED 也删不掉索引。
+func (s *Service) ruleIndexPayload(ctx context.Context, ruleID, revisionID int64, ruleCode, tenantID string) map[string]any {
+	dep, _ := s.repo.ListDependenciesByRevision(ctx, revisionID)
+	scopes, _ := s.repo.ListScopesByRevision(ctx, revisionID)
+	return map[string]any{
+		"ruleId":     ruleID,
+		"revisionId": revisionID,
+		"ruleCode":   ruleCode,
+		"tenantId":   tenantID,
+		"current":    depToSlotMap(dep, "CURRENT"),
+		"previous":   depToSlotMap(dep, "PREVIOUS"),
+		"scopes":     scopeToMap(scopes),
+	}
+}
+
 // =============================================================
 // 状态切换
 // =============================================================
@@ -308,10 +344,7 @@ func (s *Service) Disable(ctx context.Context, ruleID int64, operator string) er
 	}
 	// 写 Outbox 让 dispatcher 移除索引
 	if pubRev, _ := s.repo.GetPublishedRevisionID(ctx, ruleID); pubRev != nil {
-		payload := map[string]any{
-			"ruleId":     ruleID,
-			"revisionId": *pubRev,
-		}
+		payload := s.ruleIndexPayload(ctx, ruleID, *pubRev, rec.RuleCode, rec.TenantID)
 		ver, _ := s.repo.GetNextOutboxVersion(ctx, ruleID)
 		_ = s.repo.AppendOutbox(ctx, &OutboxEvent{
 			TenantID:     rec.TenantID,
@@ -346,10 +379,7 @@ func (s *Service) Enable(ctx context.Context, ruleID int64, operator string) err
 		AggregateID:  ruleID,
 		EventType:    "RULE_PUBLISHED",
 		EventVersion: ver,
-		Payload: map[string]any{
-			"ruleId":     ruleID,
-			"revisionId": *pubRev,
-		},
+		Payload:      s.ruleIndexPayload(ctx, ruleID, *pubRev, rec.RuleCode, rec.TenantID),
 	})
 	return nil
 }
@@ -434,7 +464,7 @@ func (s *Service) ListRules(ctx context.Context, q ListRuleReq) (*RuleListResp, 
 			// SatelliteCode 由 ListRules 主 SELECT 的 LEFT JOIN b_satellite 带出；
 			// 规则未绑定卫星时为空字符串。
 			SatelliteCode:      r.SatelliteCode,
-			SatelliteID:        r.SatelliteID,
+			SatelliteID:        formatSatelliteIDPtr(r.SatelliteID),
 			CreatedAt:          parseTime(r.CreatedAt),
 			UpdatedAt:          parseTime(r.UpdatedAt),
 		})
@@ -485,7 +515,7 @@ func (s *Service) RuleDetail(ctx context.Context, ruleID int64) (*RuleDetailResp
 			MissingDataPolicy:  rec.MissingDataPolicy,
 			CurrentRevision:    rec.CurrentRevisionID,
 			SatelliteCode:      rec.SatelliteCode,
-			SatelliteID:        rec.SatelliteID,
+			SatelliteID:        formatSatelliteIDPtr(rec.SatelliteID),
 			CreatedAt:          parseTime(rec.CreatedAt),
 			UpdatedAt:          parseTime(rec.UpdatedAt),
 		},

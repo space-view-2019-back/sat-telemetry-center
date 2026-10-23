@@ -150,7 +150,7 @@ type FrameDataItem struct {
 	InsertTime    beijingTime         `json:"insertTime"`
 	SatelliteTime *beijingNullableTime `json:"satelliteTime,omitempty"`
 	Seq           int                 `json:"seq"`
-	Data          string              `json:"data"` // base64.StdEncoding
+	Data          string              `json:"data"` // hex（十六进制字符串）
 	TargetTable   string              `json:"targetTable"`
 }
 
@@ -185,7 +185,7 @@ type PackageDataListReq struct {
 type PackageDataItem struct {
 	InsertTime    beijingTime          `json:"insertTime"`
 	SatelliteTime *beijingNullableTime `json:"satelliteTime,omitempty"`
-	Data          string               `json:"data"` // base64
+	Data          string               `json:"data"` // hex（十六进制字符串）
 	TargetTable   string               `json:"targetTable"`
 	Type          int                  `json:"type"`
 }

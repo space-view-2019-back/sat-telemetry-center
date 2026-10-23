@@ -64,6 +64,24 @@ function generateRequestId(): string {
   return `mock_dc_${ts}_${rand}`;
 }
 
+/** 把 ASCII 字符串转成 16 进制字符串（与后端 data 字段的 hex 契约一致）。 */
+function asciiToHex(s: string): string {
+  let out = '';
+  for (let i = 0; i < s.length; i++) {
+    out += s.charCodeAt(i).toString(16).padStart(2, '0');
+  }
+  return out;
+}
+
+/** 生成 n 字节的 16 进制字符串（模拟大体积帧数据，默认 1024 字节 = 2048 个 hex 字符）。 */
+function hexBytes(n: number): string {
+  const out: string[] = [];
+  for (let i = 0; i < n; i++) {
+    out.push((i & 0xff).toString(16).padStart(2, '0'));
+  }
+  return out.join('');
+}
+
 /**
  * 生成北京时间（UTC+8）ISO 8601 字符串，用于模拟数据 insertTime。
  *
@@ -236,7 +254,7 @@ const MockIngestModal: React.FC<MockIngestModalProps> = (props) => {
     if (kind === 'frame') {
       const sat = satellites.find((s) => s.id === selectedSatelliteId);
       if (!sat) return null;
-      const fake = btoa('FRAME_MOCK_DATA__');
+      const fake = hexBytes(1024);
       return [0, 1, 2, 3, 4].map((i) => ({
         satelliteCode: sat.satelliteCode, // 业务编码
         source: sat.source,                // 来源（AIT = 0）
@@ -249,7 +267,7 @@ const MockIngestModal: React.FC<MockIngestModalProps> = (props) => {
     if (kind === 'package') {
       const pkg = filteredPackages.find((p) => p.id === selectedPackageId);
       if (!pkg) return null;
-      const fake = btoa('PKG_MOCK_DATA_');
+      const fake = asciiToHex('PKG_MOCK_DATA_');
       // 5 条数据，type 交替 0/1（type=0 延时 / type=1 实时）
       return [0, 1, 2, 3, 4].map((i) => ({
         satelliteCode: pkg.satelliteCode,

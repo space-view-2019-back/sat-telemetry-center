@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jmoiron/sqlx"
@@ -44,6 +45,11 @@ type Service struct {
 	// judgeHook 由 app 装配阶段注入；为空则不触发判读。
 	judgeHook func(ctx context.Context, ev judgeEvent) error
 
+	// stateHook 由 app 装配阶段注入；把最新遥测参数原子写入 Redis，
+	// 返回与入参等长的标记：true 表示本次写入生效（可进入判读）。
+	// 必须在 judgeHook 之前执行，否则判读会读到上一拍的旧值。
+	stateHook func(ctx context.Context, evs []judgeEvent) ([]bool, error)
+
 	// bgCtx 是后台异步任务（TDengine 子表创建）的父 context，
 	// 不随 HTTP 请求 context 取消而中断，保证建表最终执行。
 	bgCtx context.Context
@@ -51,6 +57,12 @@ type Service struct {
 
 	// asyncWG 跟踪后台异步建表任务，便于优雅关闭时等待其完成。
 	asyncWG sync.WaitGroup
+	// judgeWG 跟踪异步判读任务，独立于建表任务，便于分关闭顺序等待。
+	judgeWG sync.WaitGroup
+	// judgeSem 限制异步判读并发，避免单批 1000 条把 PG / Redis 连接池打满。
+	judgeSem chan struct{}
+	// lastJudgeSeq 本进程已发出的最大判读序号，保证 Sequence 严格单调递增。
+	lastJudgeSeq int64
 }
 
 // AnalysisHubConfig 是 Service 内部使用的「分析服务路由配置」快照。
@@ -80,6 +92,7 @@ func NewService(repo *Repository, tdRepo *TDengineRepo, db *sqlx.DB, log Logger,
 		analysisHub: hub,
 		bgCtx:       ctx,
 		cancel:      cancel,
+		judgeSem:    make(chan struct{}, MaxJudgeConcurrency),
 	}
 }
 
@@ -89,6 +102,7 @@ func (s *Service) Shutdown() {
 		s.cancel()
 	}
 	s.asyncWG.Wait()
+	s.judgeWG.Wait()
 }
 
 // classifyURL 拼出参数分类端点的完整 URL。
@@ -662,44 +676,145 @@ func (s *Service) IngestParams(ctx context.Context, items []ParamDataItem, reque
 		return nil, err
 	}
 	results = s.td.WriteParams(ctx, s.tdDB, decoded, existing, results)
-	// 触发判读（文档 §41：数据中心 push → 判读执行）。
-	s.fireJudgeEvents(ctx, decoded, results)
+	// 判读联动：数值判读用本次传入的值，判读结束后再把最新值写入 Redis。
+	// 顺序与旧实现相反——旧实现先写 Redis 再判读，判读读到的是 Redis 快照，
+	// 并发下会读到别的协程刚写入的错帧值。
+	evs, nonRealtime := s.buildJudgeEvents(requestID, decoded, results)
+	if s.log != nil && nonRealtime > 0 {
+		s.log.Info("延时遥测不参与判读", "traceId", requestID, "count", nonRealtime)
+	}
+	s.fireJudgeEvents(evs)
 	return s.finalizeBatch(ctx, requestID, APIParam, items, results)
 }
 
-// fireJudgeEvents 把成功入库的 ParamDataItem 转发给判读中心。
+// buildJudgeEvents 为本批入库成功的条目构造判读事件。
 //
-// 失败隔离：单个 event 触发判读失败不影响其它 event 与 batch 响应。
-func (s *Service) fireJudgeEvents(ctx context.Context, items []decodedParamItem, results []BatchItemResult) {
-	if s.judgeHook == nil {
-		return
-	}
+// 两道过滤：
+//  1. 只挑 Success 的条目：写入 TDengine 失败的数据不应参与判读，
+//     否则判读结果会与时序库里的明细对不上；
+//  2. 只挑实时数据（type=1）：延时数据是事后补录，既不能覆盖 Redis 里的
+//     实时快照，也不应触发判读。
+// 返回判读事件列表，以及「入库成功但被 type 过滤掉」的条数（延时数据）。
+func (s *Service) buildJudgeEvents(traceID string, items []decodedParamItem, results []BatchItemResult) ([]judgeEvent, int) {
+	evs := make([]judgeEvent, 0, len(items))
+	skipped := 0
 	for _, it := range items {
-		idx := it.Index
-		if idx < 0 || idx >= len(results) || !results[idx].Success {
+		if it.Index < 0 || it.Index >= len(results) || !results[it.Index].Success {
 			continue
 		}
-		ev := judgeEvent{
-			EventID:        fmt.Sprintf("%d-%d-%d", it.ParamID, it.Type, it.InsertTime.UnixNano()),
-			TenantID:       "default",
-			DeviceID:       it.SatelliteCode,
-			ParameterCode:  it.ParaCode,
-			Value:          it.Data,
-			Quality:        "GOOD",
-			Sequence:       int64(it.Index),
-			SampleTime:     it.InsertTime.UnixMilli(),
-			ReceiveTime:    time.Now().UnixMilli(),
+		if it.Type != TypeRealtime {
+			skipped++
+			continue
 		}
-		// 异步执行，避免阻塞 batch 响应。
-		go func(ev judgeEvent) {
-			defer func() { _ = recover() }()
-			if err := s.judgeHook(ctx, ev); err != nil {
-				// 仅记录日志
-				if s.log != nil {
-					s.log.Warn("judge hook failed", "err", err, "eventId", ev.EventID)
-				}
+		now := time.Now()
+		evs = append(evs, judgeEvent{
+			// 幂等键：同一条遥测（同参数、同类型、同采样时刻）重复推送只判读一次
+			EventID:       fmt.Sprintf("%d-%d-%d", it.ParamID, it.Type, it.InsertTime.UnixNano()),
+			TenantID:      DefaultJudgeTenant,
+			DeviceID:      it.SatelliteCode,
+			ParameterCode: it.ParaCode,
+			Value:         it.Data,
+			Quality:       DefaultJudgeQuality,
+			// Sequence 取「接收时刻」而非采样时刻：实时覆盖语义——后到的值就是
+			// 最新值，不做采样时刻新旧比较（补传的历史数据按到达顺序覆盖）。
+			// 同时必须是跨批次单调递增的序号：Redis Lua 的 STALE 保护按 sequence
+			// 比较，若沿用批内下标，下一批的 0..N 会被整体判为过期数据。
+			Sequence:    s.nextJudgeSequence(now.UnixNano()),
+			SampleTime:  it.InsertTime.UnixMilli(),
+			ReceiveTime: now.UnixMilli(),
+			TraceID:     traceID,
+		})
+	}
+	return evs, skipped
+}
+
+// nextJudgeSequence 生成严格单调递增的判读序号。
+//
+// 基准是接收时刻纳秒；系统时钟回拨时强制前进一格，避免整批数据被 Lua 的
+// STALE 保护静默丢弃（表现为「写入成功但判读不执行」）。
+func (s *Service) nextJudgeSequence(nowNano int64) int64 {
+	for {
+		last := atomic.LoadInt64(&s.lastJudgeSeq)
+		next := nowNano
+		if next <= last {
+			next = last + 1
+		}
+		if atomic.CompareAndSwapInt64(&s.lastJudgeSeq, last, next) {
+			return next
+		}
+	}
+}
+
+// fireJudgeEvents 异步阶段：每条实时遥测事件判读一次，判读结束后写 Redis。
+//
+// 执行顺序：
+//  1. 判读——数值用本次遥测携带的值，历史值从 Redis 读（此时 Redis 里是上一帧）；
+//  2. 判读结束后才把本次值写入 Redis，作为下一次判读的历史值。
+//
+// 同一（卫星, 参数）的事件串行执行，保证「读历史 → 判读 → 写 Redis」严格有序；
+// 否则同一参数的下一条会读到尚未更新的历史值，趋势 / 更新类判据会失真。
+// 不同参数之间仍然并发，受 judgeSem 限制。
+//
+// 失败隔离：单条事件失败（含 panic）不影响其它事件与 batch 响应；
+// 任务挂在 judgeWG 上，优雅关闭时可等待收尾。
+func (s *Service) fireJudgeEvents(evs []judgeEvent) {
+	if s.judgeHook == nil || len(evs) == 0 {
+		return
+	}
+	// 按（卫星, 参数）分桶，保持批内先后顺序
+	buckets := make(map[string][]judgeEvent, len(evs))
+	keys := make([]string, 0, len(evs))
+	for _, ev := range evs {
+		k := ev.DeviceID + "\x00" + ev.ParameterCode
+		if _, ok := buckets[k]; !ok {
+			keys = append(keys, k)
+		}
+		buckets[k] = append(buckets[k], ev)
+	}
+	for _, k := range keys {
+		batch := buckets[k]
+		s.judgeWG.Add(1)
+		go func(batch []judgeEvent) {
+			defer s.judgeWG.Done()
+			for i := range batch {
+				s.judgeOne(batch[i])
 			}
-		}(ev)
+		}(batch)
+	}
+	if s.log != nil {
+		s.log.Info("遥测判读触发汇总",
+			"traceId", evs[0].TraceID,
+			"events", len(evs),
+			"fired", len(evs),
+			"buckets", len(keys))
+	}
+}
+
+// judgeOne 单条事件：判读 → 写 Redis。
+//
+// 写 Redis 失败不回滚判读结果（判读依据的是本次传入的值，不依赖写入结果），
+// 但会让下一次判读缺少历史值，因此需要告警。
+func (s *Service) judgeOne(ev judgeEvent) {
+	defer func() {
+		if r := recover(); r != nil && s.log != nil {
+			s.log.Error("判读执行 panic", "traceId", ev.TraceID,
+				"eventId", ev.EventID, "panic", r)
+		}
+	}()
+	s.judgeSem <- struct{}{}
+	defer func() { <-s.judgeSem }()
+	ctx, cancel := context.WithTimeout(s.bgCtx, JudgeTimeout)
+	defer cancel()
+	if err := s.judgeHook(ctx, ev); err != nil && s.log != nil {
+		s.log.Warn("judge hook failed", "err", err,
+			"eventId", ev.EventID, "traceId", ev.TraceID)
+	}
+	if s.stateHook == nil {
+		return
+	}
+	if _, err := s.stateHook(ctx, []judgeEvent{ev}); err != nil && s.log != nil {
+		s.log.Warn("遥测参数最新值写入 Redis 失败，下次判读将缺少历史值",
+			"err", err, "eventId", ev.EventID, "traceId", ev.TraceID)
 	}
 }
 
@@ -723,6 +838,14 @@ type judgeEvent = struct {
 // 用结构体别名避免循环依赖。
 func (s *Service) SetJudgeHook(fn func(ctx context.Context, ev judgeEvent) error) {
 	s.judgeHook = fn
+}
+
+// SetStateHook 注入「最新遥测参数写 Redis」的回调（在 app 装配阶段调用）。
+//
+// 入参为待写入的判读事件，返回等长标记：true 表示该条写入生效。
+// 调用时机在判读之后：本次值先用于判读，再写入 Redis 作为下次判读的历史值。
+func (s *Service) SetStateHook(fn func(ctx context.Context, evs []judgeEvent) ([]bool, error)) {
+	s.stateHook = fn
 }
 
 // =============================================================
@@ -1010,8 +1133,6 @@ func (s *Service) GetSatelliteTree(ctx context.Context, satelliteID int64) (*Sat
 	resp.ParamCount = totalParams
 
 	// 性能埋点：拆 3 段时间（PG 卫星查询 / 单次 JOIN / Go 端组装），便于定位瓶颈。
-	// 用 s.log 走 zap 通道；s.log 为 nil 时降级到 stdout，避免与 [countRows] 等
-	// 同模块的 fmt.Printf 风格日志混用——这里保持与 ListParams/ListPackages 一致。
 	if s.log != nil {
 		s.log.Info("GetSatelliteTree timing",
 			"satellite_id", satelliteID,
@@ -1022,13 +1143,9 @@ func (s *Service) GetSatelliteTree(ctx context.Context, satelliteID int64) (*Sat
 			"join_ms", joinDur.Milliseconds(),
 			"assemble_ms", assembleDur.Milliseconds(),
 			"total_ms", overallDur.Milliseconds())
-	} else {
-		fmt.Printf("[GetSatelliteTree] sat=%d code=%s pkgs=%d params=%d rows=%d join=%dms assemble=%dms total=%dms\n",
-			satelliteID, sat.SatelliteCode, resp.PackageCount, totalParams, totalRows,
-			joinDur.Milliseconds(), assembleDur.Milliseconds(), overallDur.Milliseconds())
-	}
+			}
 
-	return resp, nil
+			return resp, nil
 }
 
 // =============================================================
@@ -1039,14 +1156,7 @@ func (s *Service) ListSatellites(ctx context.Context, q SatelliteListReq) (*Sate
 	if err != nil {
 		return nil, err
 	}
-	page := q.Page
-	if page <= 0 {
-		page = 1
-	}
-	pageSize := q.PageSize
-	if pageSize <= 0 || pageSize > 200 {
-		pageSize = 20
-	}
+	page, pageSize := normalizePage(q.Page, q.PageSize)
 	list := make([]SatelliteListItem, 0, len(rows))
 	for _, r := range rows {
 		pkgN, _ := s.repo.CountPackagesBySatellite(ctx, r.ID)
@@ -1072,14 +1182,7 @@ func (s *Service) ListPackages(ctx context.Context, q PackageListReq) (*PackageL
 	if err != nil {
 		return nil, err
 	}
-	page := q.Page
-	if page <= 0 {
-		page = 1
-	}
-	pageSize := q.PageSize
-	if pageSize <= 0 || pageSize > 200 {
-		pageSize = 20
-	}
+	page, pageSize := normalizePage(q.Page, q.PageSize)
 	list := make([]PackageListItem, 0, len(rows))
 	for _, r := range rows {
 		paramN, _ := s.repo.CountParamsByPackage(ctx, r.ID)
@@ -1106,14 +1209,7 @@ func (s *Service) ListParams(ctx context.Context, q ParamListReq) (*ParamListRes
 	if err != nil {
 		return nil, err
 	}
-	page := q.Page
-	if page <= 0 {
-		page = 1
-	}
-	pageSize := q.PageSize
-	if pageSize <= 0 || pageSize > 200 {
-		pageSize = 20
-	}
+	page, pageSize := normalizePage(q.Page, q.PageSize)
 	list := make([]ParamListItem, 0, len(rows))
 	for _, r := range rows {
 		list = append(list, ParamListItem{
@@ -1145,14 +1241,7 @@ func (s *Service) ListInstructionGroups(ctx context.Context, q InstructionGroupL
 	if err != nil {
 		return nil, err
 	}
-	page := q.Page
-	if page <= 0 {
-		page = 1
-	}
-	pageSize := q.PageSize
-	if pageSize <= 0 || pageSize > 200 {
-		pageSize = 20
-	}
+	page, pageSize := normalizePage(q.Page, q.PageSize)
 	list := make([]InstructionGroupListItem, 0, len(rows))
 	for _, r := range rows {
 		list = append(list, InstructionGroupListItem{
@@ -1179,26 +1268,20 @@ func (s *Service) ListInstructions(ctx context.Context, q InstructionListReq) (*
 	if err != nil {
 		return nil, err
 	}
-	page := q.Page
-	if page <= 0 {
-		page = 1
-	}
-	pageSize := q.PageSize
-	if pageSize <= 0 || pageSize > 200 {
-		pageSize = 20
-	}
+	page, pageSize := normalizePage(q.Page, q.PageSize)
 	list := make([]InstructionListItem, 0, len(rows))
 	for _, r := range rows {
 		list = append(list, InstructionListItem{
-			ID:           strconv.FormatInt(r.ID, 10),
-			SatelliteID:  strconv.FormatInt(r.SatelliteID, 10),
-			InsGroupID:   strconv.FormatInt(r.InsGroupID, 10),
-			InsGroupName: r.InsGroupName,
-			InsGroupCode: r.InsGroupCode,
-			InsName:      r.InsName,
-			InsCode:      r.InsCode,
-			CreateAt:     r.CreateAt,
-			UpdateAt:     r.UpdateAt,
+			ID:            strconv.FormatInt(r.ID, 10),
+			SatelliteID:   strconv.FormatInt(r.SatelliteID, 10),
+			SatelliteCode: r.SatelliteCode,
+			InsGroupID:    strconv.FormatInt(r.InsGroupID, 10),
+			InsGroupName:  r.InsGroupName,
+			InsGroupCode:  r.InsGroupCode,
+			InsName:       r.InsName,
+			InsCode:       r.InsCode,
+			CreateAt:      r.CreateAt,
+			UpdateAt:      r.UpdateAt,
 		})
 	}
 	return &InstructionListResp{
@@ -1376,14 +1459,7 @@ func (s *Service) ListSyncLogs(ctx context.Context, q SyncLogListReq) (*SyncLogL
 	if err != nil {
 		return nil, err
 	}
-	page := q.Page
-	if page <= 0 {
-		page = 1
-	}
-	pageSize := q.PageSize
-	if pageSize <= 0 || pageSize > 100 {
-		pageSize = 20
-	}
+	page, pageSize := normalizePage(q.Page, q.PageSize)
 	list := make([]SyncLogListItem, 0, len(rows))
 	for i := range rows {
 		list = append(list, toSyncLogListItem(&rows[i]))

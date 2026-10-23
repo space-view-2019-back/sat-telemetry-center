@@ -431,14 +431,7 @@ func (r *Repository) ExistingParamIDs(ctx context.Context, ids []int64) (map[int
 //
 // 同时计算每个卫星下的遥测包/参数总数（子查询），便于前端展示。
 func (r *Repository) ListSatellites(ctx context.Context, q SatelliteListReq) ([]B_satellite, int64, error) {
-	page := q.Page
-	if page <= 0 {
-		page = 1
-	}
-	pageSize := q.PageSize
-	if pageSize <= 0 || pageSize > 200 {
-		pageSize = 20
-	}
+	page, pageSize := normalizePage(q.Page, q.PageSize)
 	offset := (page - 1) * pageSize
 
 	where := []string{"1=1"}
@@ -503,14 +496,7 @@ func (r *Repository) CountParamsByPackage(ctx context.Context, packageID int64) 
 
 // ListPackages 遥测包分页列表。
 func (r *Repository) ListPackages(ctx context.Context, q PackageListReq) ([]PackageListRow, int64, error) {
-	page := q.Page
-	if page <= 0 {
-		page = 1
-	}
-	pageSize := q.PageSize
-	if pageSize <= 0 || pageSize > 200 {
-		pageSize = 20
-	}
+	page, pageSize := normalizePage(q.Page, q.PageSize)
 	offset := (page - 1) * pageSize
 
 	where := []string{"1=1"}
@@ -569,14 +555,7 @@ type PackageListRow struct {
 
 // ListParams 参数分页列表。
 func (r *Repository) ListParams(ctx context.Context, q ParamListReq) ([]B_param, int64, error) {
-	page := q.Page
-	if page <= 0 {
-		page = 1
-	}
-	pageSize := q.PageSize
-	if pageSize <= 0 || pageSize > 200 {
-		pageSize = 20
-	}
+	page, pageSize := normalizePage(q.Page, q.PageSize)
 	offset := (page - 1) * pageSize
 
 	where := []string{"1=1"}
@@ -655,14 +634,7 @@ type InstructionGroupListRow struct {
 
 // ListInstructionGroups 指令组分页列表。
 func (r *Repository) ListInstructionGroups(ctx context.Context, q InstructionGroupListReq) ([]InstructionGroupListRow, int64, error) {
-	page := q.Page
-	if page <= 0 {
-		page = 1
-	}
-	pageSize := q.PageSize
-	if pageSize <= 0 || pageSize > 200 {
-		pageSize = 20
-	}
+	page, pageSize := normalizePage(q.Page, q.PageSize)
 	offset := (page - 1) * pageSize
 
 	where := []string{"1=1"}
@@ -708,29 +680,23 @@ func (r *Repository) ListInstructionGroups(ctx context.Context, q InstructionGro
 	return rows, total, nil
 }
 
-// InstructionListRow 指令列表行（含指令组信息）。
+// InstructionListRow 指令列表行（含指令组信息与卫星编码）。
 type InstructionListRow struct {
-	ID           int64     `db:"id"`
-	SatelliteID  int64     `db:"satellite_id"`
-	InsGroupID   int64     `db:"ins_group_id"`
-	InsGroupName string    `db:"ins_group_name"`
-	InsGroupCode string    `db:"ins_group_code"`
-	InsName      string    `db:"ins_name"`
-	InsCode      string    `db:"ins_code"`
-	CreateAt     time.Time `db:"create_at"`
-	UpdateAt     time.Time `db:"update_at"`
+	ID            int64     `db:"id"`
+	SatelliteID   int64     `db:"satellite_id"`
+	SatelliteCode string    `db:"satellite_code"`
+	InsGroupID    int64     `db:"ins_group_id"`
+	InsGroupName  string    `db:"ins_group_name"`
+	InsGroupCode  string    `db:"ins_group_code"`
+	InsName       string    `db:"ins_name"`
+	InsCode       string    `db:"ins_code"`
+	CreateAt      time.Time `db:"create_at"`
+	UpdateAt      time.Time `db:"update_at"`
 }
 
 // ListInstructions 指令分页列表。
 func (r *Repository) ListInstructions(ctx context.Context, q InstructionListReq) ([]InstructionListRow, int64, error) {
-	page := q.Page
-	if page <= 0 {
-		page = 1
-	}
-	pageSize := q.PageSize
-	if pageSize <= 0 || pageSize > 200 {
-		pageSize = 20
-	}
+	page, pageSize := normalizePage(q.Page, q.PageSize)
 	offset := (page - 1) * pageSize
 
 	where := []string{"1=1"}
@@ -765,10 +731,14 @@ func (r *Repository) ListInstructions(ctx context.Context, q InstructionListReq)
 		return nil, 0, err
 	}
 
-	listSQL := `SELECT i.id, i.satellite_id, i.ins_group_id, g.ins_group_name, g.ins_group_code,
+	listSQL := `SELECT i.id, i.satellite_id,
+	                   COALESCE(s.satellite_code, '') AS satellite_code,
+	                   i.ins_group_id, COALESCE(g.ins_group_name, '') AS ins_group_name,
+	                   COALESCE(g.ins_group_code, '') AS ins_group_code,
 	                   i.ins_name, i.ins_code, i.create_at, i.update_at
 	              FROM b_instruction i
 	              LEFT JOIN b_instruction_group g ON g.id = i.ins_group_id
+	              LEFT JOIN b_satellite s ON s.id = i.satellite_id
 	             WHERE ` + clause + `
 	          ORDER BY i.id DESC
 	             LIMIT $` + itoa(idx) + ` OFFSET $` + itoa(idx+1)
@@ -967,14 +937,7 @@ func (r *Repository) SetSyncLogRequestPayload(ctx context.Context, id int64, pay
 
 // ListSyncLogs 同步日志分页查询。
 func (r *Repository) ListSyncLogs(ctx context.Context, q SyncLogListReq) ([]SyncLog, int64, error) {
-	page := q.Page
-	if page <= 0 {
-		page = 1
-	}
-	pageSize := q.PageSize
-	if pageSize <= 0 || pageSize > 100 {
-		pageSize = 20
-	}
+	page, pageSize := normalizePage(q.Page, q.PageSize)
 	offset := (page - 1) * pageSize
 
 	where := []string{"1=1"}

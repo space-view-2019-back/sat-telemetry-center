@@ -396,7 +396,6 @@ func (r *Repository) IncrementLog(ctx context.Context, logID int64, fn func(*Syn
 		return nil
 	}
 	q := "UPDATE dingtalk_sync_logs SET " + strings.Join(sets, ", ") + " WHERE id = $1"
-	fmt.Printf("[DEBUG-IncLog] logID=%d q=%s args=%v\n", logID, q, args)
 	_, err := r.db.ExecContext(ctx, q, args...)
 	return err
 }

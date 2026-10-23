@@ -31,8 +31,8 @@ const (
 	CodeInvalidTimestamp = 40014
 	// CodeDuplicateTimestamp 同一目标子表内存在重复 insertTime。
 	CodeDuplicateTimestamp = 40015
-	// CodeInvalidBase64 二进制数据不是合法 Base64。
-	CodeInvalidBase64 = 40016
+	// CodeInvalidHex 二进制数据不是合法 16 进制字符串。
+	CodeInvalidHex = 40016
 	// CodeFrameDataTooLong 帧数据解码后超过 1600 字节。
 	CodeFrameDataTooLong = 40017
 	// CodePackageDataTooLong 包数据解码后超过 500 字节。
@@ -134,7 +134,7 @@ type FrameDataItem struct {
 	InsertTime    string  `json:"insertTime"    binding:"required"` // ISO 8601
 	SatelliteTime *string `json:"satelliteTime"`
 	Seq           int     `json:"seq"           binding:"gte=1"`     // 业务上 >=1
-	Data          string  `json:"data"          binding:"required"` // Base64
+	Data          string  `json:"data"          binding:"required"` // Hex（十六进制字符串）
 
 	// 内部字段：service.IngestFrames 按 (source, satelliteCode) 在 PG 中查到后写入；
 	// 不参与 JSON 序列化与 gin binding。
@@ -153,7 +153,7 @@ type PackageDataItem struct {
 	Type          int     `json:"type"          binding:"gte=0,lte=1"` // 0 延时 / 1 实时
 	InsertTime    string  `json:"insertTime"    binding:"required"`
 	SatelliteTime *string `json:"satelliteTime"`
-	Data          string  `json:"data"          binding:"required"` // Base64
+	Data          string  `json:"data"          binding:"required"` // Hex（十六进制字符串）
 
 	// 内部字段：service.IngestPackages 注入（先查 satelliteId，再查 packageId）。
 	SatelliteID int64 `json:"-"`
@@ -328,15 +328,16 @@ type InstructionGroupListResp struct {
 
 // InstructionListItem 指令列表项。
 type InstructionListItem struct {
-	ID           string    `json:"id"`
-	SatelliteID  string    `json:"satelliteId"`
-	InsGroupID   string    `json:"insGroupId"`
-	InsGroupName string    `json:"insGroupName"`
-	InsGroupCode string    `json:"insGroupCode"`
-	InsName      string    `json:"insName"`
-	InsCode      string    `json:"insCode"`
-	CreateAt     time.Time `json:"createAt"`
-	UpdateAt     time.Time `json:"updateAt"`
+	ID            string    `json:"id"`
+	SatelliteID   string    `json:"satelliteId"`
+	SatelliteCode string    `json:"satelliteCode"`
+	InsGroupID    string    `json:"insGroupId"`
+	InsGroupName  string    `json:"insGroupName"`
+	InsGroupCode  string    `json:"insGroupCode"`
+	InsName       string    `json:"insName"`
+	InsCode       string    `json:"insCode"`
+	CreateAt      time.Time `json:"createAt"`
+	UpdateAt      time.Time `json:"updateAt"`
 }
 
 // InstructionListResp 指令列表响应。

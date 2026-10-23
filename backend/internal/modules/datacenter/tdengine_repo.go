@@ -3,6 +3,7 @@ package datacenter
 import (
 	"context"
 	"encoding/base64"
+	"encoding/hex"
 	"fmt"
 	"strconv"
 	"strings"
@@ -187,7 +188,6 @@ func (r *TDengineRepo) listPackageDataUnion(
 		table1Full, startStr, endStr,
 		pageSize, offset,
 	)
-	fmt.Printf("[listPackageDataUnion] SQL: %s\n", sqlText)
 	rows, err := r.td.QueryRows(ctx, "", sqlText)
 	if err != nil {
 		return nil, 0, apperrors.Wrap(CodeTDengineQueryFailed, "时序数据查询失败", err)
@@ -318,7 +318,6 @@ func (r *TDengineRepo) listParamDataUnion(
 		table1Full, startStr, endStr,
 		pageSize, offset,
 	)
-	fmt.Printf("[listParamDataUnion] SQL: %s\n", sqlText)
 	rows, err := r.td.QueryRows(ctx, "", sqlText)
 	if err != nil {
 		return nil, 0, apperrors.Wrap(CodeTDengineQueryFailed, "时序数据查询失败", err)
@@ -363,13 +362,10 @@ func (r *TDengineRepo) countRows(
 		start.In(interpretation.BeijingLoc).Format("2006-01-02 15:04:05.000+08:00"),
 		end.In(interpretation.BeijingLoc).Format("2006-01-02 15:04:05.000+08:00"),
 	)
-	fmt.Printf("[countRows] SQL: %s\n", sqlText)
 	rows, err := r.td.QueryRows(ctx, "", sqlText)
 	if err != nil {
-		fmt.Printf("[countRows] ERROR: %v\n", err)
 		return 0, apperrors.Wrap(CodeTDengineQueryFailed, "时序数据统计失败", err)
 	}
-	fmt.Printf("[countRows] rows: %+v\n", rows)
 	if len(rows) == 0 {
 		return 0, nil
 	}
@@ -377,9 +373,8 @@ func (r *TDengineRepo) countRows(
 		return v, nil
 	}
 	// 兼容：有些 TDengine 版本返回列名 "COUNT(1)" 而不是 "count"
-	for k, v := range rows[0] {
+	for _, v := range rows[0] {
 		if n, ok2 := toInt64(v); ok2 {
-			fmt.Printf("[countRows] fallback: key=%s value=%v\n", k, n)
 			return n, nil
 		}
 	}
@@ -546,27 +541,49 @@ func toTimeNullable(v any) (time.Time, bool) {
 	return toTime(v)
 }
 
-// decodeBinaryField 把 TDengine BINARY 字段统一规范为 base64 字符串。
+// decodeBinaryField 把 TDengine BINARY 字段统一规范为 16 进制字符串。
 //
-// 兼容两种返回形态：
-//  1. REST 接口直接以 base64 字符串返回（默认）；
-//  2. 部分版本返回 \x.. 十六进制转义字符串。
+// 与入库侧「接收 16 进制字符串」的契约保持一致：查询返回同样统一为 hex，
+// 便于前端直接展示与回传。兼容两种返回形态：
+//  1. REST 接口以 \x.. 十六进制转义字符串返回；
+//  2. REST 接口直接以 base64 字符串返回（BINARY 列经 REST 读回时默认 base64 包装）。
+//
+// 写入侧（interpretation/base64DataLiteral）把原始字节 base64 编码为纯文本存入
+// BINARY 列，因此这里在解开 TDengine 的 base64 包装（得到我们写入的 base64 文本）
+// 后，还需再解一层 base64 还原为原始字节，最终转 hex。若解开包装后并非合法 base64
+// （即列里原本就是原始二进制、由其它客户端写入），则直接当作原始字节转 hex，保持兼容。
 func decodeBinaryField(v any) string {
 	raw, ok := v.(string)
 	if !ok || raw == "" {
 		return raw
 	}
+	var storedText []byte // 列中实际存储的字节（我们写入的是 base64 文本）
 	if strings.HasPrefix(raw, "\\x") {
-		decoded, derr := decodeHexEscape(raw[2:])
-		if derr == nil {
-			return base64.StdEncoding.EncodeToString(decoded)
+		if decoded, derr := decodeHexEscape(raw[2:]); derr == nil {
+			storedText = decoded
 		}
+	} else if decoded, derr := base64.StdEncoding.DecodeString(raw); derr == nil {
+		storedText = decoded
 	}
-	return raw
+	if storedText == nil {
+		return raw
+	}
+	// storedText 是我们写入的 base64 文本，再解一层得到原始字节并转 hex。
+	if rawBytes, derr := base64.StdEncoding.DecodeString(string(storedText)); derr == nil {
+		return hex.EncodeToString(rawBytes)
+	}
+	return hex.EncodeToString(storedText)
 }
 
 // decodeHexEscape 把 "\x" 开头的十六进制字符串解码为 []byte。
+//
+// 这是 TDengine REST 读取 BINARY 列时可能返回的 \x 形态（与写入侧使用的 base64
+// 文本存储无关，仅用于兼容 TDengine 的返回形态）。兼容两种写法：
+//   - 单个 \x 后跟连续 hex（如 "\x010203"）；
+//   - 逐字节 \xHH（如 "\x01\x02\x03"）。
+// 统一先剥离所有 "\x" 再整体 hex 解码。
 func decodeHexEscape(s string) ([]byte, error) {
+	s = strings.ReplaceAll(s, "\\x", "")
 	if len(s)%2 != 0 {
 		return nil, fmt.Errorf("hex length not even")
 	}

@@ -56,6 +56,8 @@ type DataEvent struct {
 // JudgeValue 判读期使用的不可变数值快照。
 //
 // Value 固定为 float64；Exists/QualityOK 由快照构建层填入。
+// Previous* 是该参数上一帧的值，供趋势类（递增/递减）与更新类（更新/不更新）
+// 判据与 Value 比对使用；PreviousExists=false 表示尚无历史值（首次出现）。
 type JudgeValue struct {
 	ParameterCode string
 	Value         float64
@@ -66,6 +68,14 @@ type JudgeValue struct {
 	EventID    string
 	Sequence   int64
 	SampleTime int64
+
+	// Previous* 历史值（上一帧快照）。
+	PreviousValue      float64
+	PreviousExists     bool
+	PreviousQuality    string
+	PreviousSequence   int64
+	PreviousSampleTime int64
+	PreviousEventID    string
 
 	ReasonCode string
 }

@@ -1018,7 +1018,7 @@ TAGS (${paramId}, 1);
 6. 支持请求级幂等控制，避免调用方重试造成重复处理；
 7. 不允许仅根据请求中的 ID 创建未知业务对象；
 8. PostgreSQL 中基础记录存在、但 TDengine 子表缺失时，允许使用 `IF NOT EXISTS` 自动补建子表；
-9. 二进制帧数据和包数据通过 Base64 字符串传输，服务端解码后写入 `BINARY` 字段；
+9. 二进制帧数据和包数据通过 16 进制（Hex）字符串传输，服务端解码后写入 `BINARY` 字段；
 10. 参数数据按照 `t_param_data` 建表语句中的 `DOUBLE` 类型写入。
 
 > `t_param_data` 在 1.5.3 的字段说明表中曾描述为 `BINARY(500)`，但超级表建表 SQL 定义为 `data DOUBLE`。  
@@ -1080,14 +1080,14 @@ TAGS (${paramId}, 1);
 
 #### 4.3.2 二进制数据
 
-`t_frame_data.data` 和 `t_package_data.data` 通过标准 Base64 字符串传输。
+`t_frame_data.data` 和 `t_package_data.data` 通过标准 16 进制（Hex）字符串传输。
 
 服务端处理顺序：
 
 ```text
-接收 Base64 字符串
+接收 16 进制（Hex）字符串
   ↓
-校验 Base64 格式
+校验 16 进制格式
   ↓
 解码为 byte[]
   ↓
@@ -1203,21 +1203,21 @@ result_summary
       "insertTime": "2026-07-30T12:30:45.123+08:00",
       "satelliteTime": "2026-07-30T12:30:44.980+08:00",
       "seq": 10001,
-      "data": "AQIDBAUGBwg="
+      "data": "0102030405060708"
     },
     {
       "satelliteId": 1908838205134737408,
       "insertTime": "2026-07-30T12:30:45.223+08:00",
       "satelliteTime": null,
       "seq": 10002,
-      "data": "CQoLDA0ODxA="
+      "data": "090a0b0c0d0e0f10"
     },
     {
       "satelliteId": 1908838205134737410,
       "insertTime": "2026-07-30T12:30:46.123+08:00",
       "satelliteTime": "2026-07-30T12:30:45.980+08:00",
       "seq": 20001,
-      "data": "ERITFBUWFxg="
+      "data": "1112131415161718"
     }
   ]
 }
@@ -1232,7 +1232,7 @@ result_summary
 | `dataList[].insertTime` | String | 是 | 插入时间，对应 `t_frame_data.insert_time` |
 | `dataList[].satelliteTime` | String | 否 | 卫星时间，对应 `t_frame_data.satellite_time` |
 | `dataList[].seq` | Integer | 是 | 帧序号，对应 `t_frame_data.seq` |
-| `dataList[].data` | String | 是 | Base64 帧数据，解码后最大 1600 字节 |
+| `dataList[].data` | String | 是 | 16 进制（Hex）帧数据，解码后最大 1600 字节 |
 
 #### 4.4.4 子表路由
 
@@ -1287,21 +1287,21 @@ VALUES
       "type": 1,
       "insertTime": "2026-07-30T12:31:00.100+08:00",
       "satelliteTime": "2026-07-30T12:30:59.980+08:00",
-      "data": "AQIDBAUGBwg="
+      "data": "0102030405060708"
     },
     {
       "packageId": 1908838205134737501,
       "type": 0,
       "insertTime": "2026-07-30T12:31:00.200+08:00",
       "satelliteTime": "2026-07-30T12:30:58.980+08:00",
-      "data": "CQoLDA0ODxA="
+      "data": "090a0b0c0d0e0f10"
     },
     {
       "packageId": 1908838205134737502,
       "type": 1,
       "insertTime": "2026-07-30T12:31:00.300+08:00",
       "satelliteTime": null,
-      "data": "ERITFBUWFxg="
+      "data": "1112131415161718"
     }
   ]
 }
@@ -1316,7 +1316,7 @@ VALUES
 | `dataList[].type` | Integer | 是 | `0` 延时，`1` 实时 |
 | `dataList[].insertTime` | String | 是 | 插入时间，对应 `t_package_data.insert_time` |
 | `dataList[].satelliteTime` | String | 否 | 卫星时间，对应 `t_package_data.satellite_time` |
-| `dataList[].data` | String | 是 | Base64 包数据，解码后最大 500 字节 |
+| `dataList[].data` | String | 是 | 16 进制（Hex）包数据，解码后最大 500 字节 |
 
 #### 4.5.4 子表路由
 
@@ -1539,7 +1539,7 @@ HTTP 状态建议：
   ↓
 校验 dataList 数量、字段类型和时间格式
   ↓
-帧/包数据执行 Base64 解码和字节长度校验
+帧/包数据执行 16 进制解码和字节长度校验
   ↓
 收集本批次涉及的 satelliteId / packageId / paramId
   ↓
@@ -1598,7 +1598,7 @@ HTTP 状态建议：
 5. 使用数据库连接池，限制并发写入线程数；
 6. 相同目标子表的写入任务应避免无序高并发，降低时间戳冲突和写入竞争；
 7. 记录 TDengine 执行耗时、写入条数、失败条数和目标子表数量；
-8. 不在日志中输出完整 Base64 数据，只记录请求 ID、数据长度和摘要；
+8. 不在日志中输出完整 16 进制数据，只记录请求 ID、数据长度和摘要；
 9. TDengine 写入失败时记录可重试错误和不可重试错误；
 10. 对连接中断、服务繁忙等临时错误可执行有限次数重试；参数错误和基础数据不存在不自动重试。
 
@@ -1614,7 +1614,7 @@ HTTP 状态建议：
 | `PAYLOAD_TOO_LARGE` | 请求体超过限制 | 拆分后重试 |
 | `INVALID_TIMESTAMP` | 时间格式错误或缺少时区 | 否 |
 | `DUPLICATE_TIMESTAMP_IN_BATCH` | 同一目标子表内存在重复 `insertTime` | 否 |
-| `INVALID_BASE64` | 二进制数据不是合法 Base64 | 否 |
+| `INVALID_HEX` | 二进制数据不是合法 16 进制字符串 | 否 |
 | `FRAME_DATA_TOO_LONG` | 帧数据解码后超过 1600 字节 | 否 |
 | `PACKAGE_DATA_TOO_LONG` | 包数据解码后超过 500 字节 | 否 |
 | `INVALID_TYPE` | `type` 不是 0 或 1 | 否 |
@@ -1640,7 +1640,7 @@ HTTP 状态建议：
 7. 不接受调用方直接传入 TDengine 表名，避免越权写表和 SQL 注入；
 8. `insertTime` 必须由调用方稳定生成，不应在每次重试时改变；
 9. `satelliteTime` 缺失时写入 `NULL`，不得使用当前服务器时间冒充卫星时间；
-10. 帧数据和包数据必须先完成 Base64 解码，写入的是原始二进制内容；
+10. 帧数据和包数据必须先完成 16 进制解码，写入的是原始二进制内容；
 11. 参数数据写入的是完成处理后的工程值，数据类型为 `DOUBLE`；
 12. 子表补建必须使用 `IF NOT EXISTS`，保证并发调用时幂等；
 13. 部分成功响应必须准确返回失败记录，不能仅返回批次总失败；

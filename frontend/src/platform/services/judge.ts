@@ -120,6 +120,16 @@ export interface RuleListItem {
    * 规则未绑定卫星时为空字符串，列表展示降级为「-」。
    */
   satelliteCode?: string;
+  /**
+   * 目标卫星主键 ID（后端 RuleListItem.satellite_id 透传，**字符串**）。
+   *
+   * 必须是字符串：雪花 ID 普遍超过 JS 安全整数范围（2^53），按 number 传输会丢精度，
+   * 拼出的 /platform/satellites/{id}/tree 会是错的 ID（表现为参数树重复请求 / 加载失败）。
+   *
+   * 列表页点「编辑」时用它先拉参数树，保证「先加载参数信息、再加载规则信息」的顺序。
+   * 规则未绑定卫星时为 null/undefined。
+   */
+  satelliteId?: string | null;
   createdAt: string;
   updatedAt: string;
 }

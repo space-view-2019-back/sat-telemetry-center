@@ -73,6 +73,24 @@ const (
 	MaxParameterCodeLen = 128
 )
 
+// CollectConditionNodes 按前序收集全部叶子条件节点。
+//
+// 用于判读失败时逐条件归因：把每个条件单独求一遍值，定位到底哪一条不满足。
+// 返回的节点指针可直接交给 BuildSlotExpression / BuildReadableExpression。
+func CollectConditionNodes(root *RuleNode) []*RuleNode {
+	if root == nil {
+		return nil
+	}
+	out := make([]*RuleNode, 0, root.NodeCount())
+	root.Walk(func(n *RuleNode) bool {
+		if n.Type == NodeTypeCondition && n.Condition != nil {
+			out = append(out, n)
+		}
+		return true
+	})
+	return out
+}
+
 // CollectIDs 收集树中所有节点 ID（用于重复检测）。
 func (n *RuleNode) CollectIDs() []string {
 	var ids []string

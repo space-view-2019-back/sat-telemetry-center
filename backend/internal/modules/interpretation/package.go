@@ -28,6 +28,8 @@
 // 错误码见 dto.go Code* 常量；HTTP 状态映射见 handler.go writeError。
 package interpretation
 
+import "time"
+
 // 同步日志状态。
 const (
 	SyncStatusRunning = "running"
@@ -90,6 +92,36 @@ const (
 	MaxSQLBytes       = 256 * 1024        // 256 KB
 	IdempotencyHours  = 24                // 幂等记录保留小时数
 )
+
+// 判读联动（文档 §41 修订）：数值判读用本次传入的值，判读完成后再写 Redis。
+const (
+	DefaultJudgeTenant  = "default" // 判读中心租户（单租户部署的固定值）
+	DefaultJudgeQuality = "GOOD"    // 遥测参数入库时的默认质量码
+	// JudgeTimeout 单条「判读 + 写 Redis」的超时
+	JudgeTimeout        = 10 * time.Second
+	MaxJudgeConcurrency = 32 // 异步判读并发上限（防止单批打满连接池）
+)
+
+// 分页参数约束（列表接口统一生效）：默认 20 条/页，最大 500 条/页。
+const (
+	DefaultPageSize = 20
+	MaxPageSize     = 500
+)
+
+// normalizePage 归一化分页参数：page 从 1 开始；pageSize 非法时取默认值，
+// 超过上限时夹断到上限（而不是回落默认值，否则调用方传 page_size=500 会被静默改成 20）。
+func normalizePage(page, pageSize int) (int, int) {
+	if page <= 0 {
+		page = 1
+	}
+	if pageSize <= 0 {
+		pageSize = DefaultPageSize
+	}
+	if pageSize > MaxPageSize {
+		pageSize = MaxPageSize
+	}
+	return page, pageSize
+}
 
 // 子表名生成：与设计文档 1.5 节命名规则一致，由服务端根据已校验 ID 拼接，
 // 绝不接受调用方传入。
